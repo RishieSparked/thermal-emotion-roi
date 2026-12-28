@@ -20,8 +20,8 @@ All models:
   • AdamW + CosineAnnealingLR + label smoothing
 
 Run standalone:
-  python models/cnn_models.py --train data/terravic --arch ResNet18
-  python models/cnn_models.py --eval  data/terravic --weights saved_models/ResNet18.pt
+  python models/cnn_models.py --train my_dataset/thermal_sorted --arch ResNet18
+  python models/cnn_models.py --predict face.jpg --weights saved_models/ResNet18.pt
   python models/cnn_models.py --gradcam face.jpg    --weights saved_models/ResNet18.pt
 """
 
@@ -40,9 +40,10 @@ import torch.nn as nn
 import torch.nn.functional as F
 import torchvision.models as tv_models
 import torchvision.transforms as T
-from torch.utils.data import Dataset, DataLoader, random_split
+from torch.utils.data import Dataset, DataLoader
 
 import config as C
+from core.dataset import Sample, load_samples, three_way_split
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -113,18 +114,25 @@ class IREmotionModel(nn.Module):
             "arch":        self.__class__.__name__,
             "in_channels": self.in_channels,
             "num_classes": C.N_EMOTIONS,
+            "classes":     list(self.EMOTIONS),
             "state_dict":  self.state_dict(),
         }, path)
         print(f"[{self.__class__.__name__}] Saved → {path}")
 
+    def load_weights(self, path: str) -> "IREmotionModel":
+        """Loads a saved model together with the label order it was trained with."""
+        ckpt = torch.load(path, map_location="cpu")
+        self.load_state_dict(ckpt["state_dict"])
+        # Files saved before the label order was stored used alphabetical order.
+        self.EMOTIONS = ckpt.get("classes") or sorted(C.EMOTIONS)
+        self.eval()
+        print(f"[{self.__class__.__name__}] Loaded ← {path}")
+        return self
+
     @classmethod
     def load_from(cls, path: str, **kwargs) -> "IREmotionModel":
         ckpt = torch.load(path, map_location="cpu")
-        model = cls(in_channels=ckpt.get("in_channels", 1), **kwargs)
-        model.load_state_dict(ckpt["state_dict"])
-        model.eval()
-        print(f"[{cls.__name__}] Loaded ← {path}")
-        return model
+        return cls(in_channels=ckpt.get("in_channels", 1), **kwargs).load_weights(path)
 
     @staticmethod
     def _adapt_first_conv(base_conv: nn.Conv2d, in_channels: int,
@@ -406,60 +414,28 @@ class GradCAM:
 
 class IREmotionDataset(Dataset):
     """
-    IR/thermal face emotion dataset loader.
-    Directory layout:
-        root/
-          angry/    img001.jpg  img002.png  …
-          happy/    …
+    Aligned faces for a list of samples. Faces are prepared once and kept in
+    memory, with the same steps that the live pipeline uses.
     """
-    EXTS = {".jpg", ".jpeg", ".png", ".bmp", ".tiff", ".tif"}
 
-    def __init__(
-        self,
-        root:       str,
-        transform:  Optional[T.Compose] = None,
-        augment:    bool = False,
-        max_per_cls: int = 5000,
-    ):
-        self.root        = Path(root)
-        self.transform   = transform or build_transforms(augment)
-        self.samples: List[Tuple[Path, int]] = []
-        self.class_names: List[str] = []
-        self._scan(max_per_cls)
-
-    def _scan(self, max_per_cls: int):
-        # CRITICAL FIX: Only iterate over subdirectories matching active config emotions
-        # Lowercase comparisons prevent accidental naming mismatches
-        valid_emotions = [e.lower() for e in C.EMOTIONS]
-        class_dirs = sorted([d for d in self.root.iterdir() if d.is_dir() and d.name.lower() in valid_emotions])
-        
-        for idx, cls_dir in enumerate(class_dirs):
-            self.class_names.append(cls_dir.name.lower())
-            imgs = [p for p in cls_dir.iterdir()
-                    if p.suffix.lower() in self.EXTS][:max_per_cls]
-            for img_path in imgs:
-                self.samples.append((img_path, idx))
-        print(f"[Dataset] {len(self.samples)} images | classes: {self.class_names}")
+    def __init__(self, samples: List[Sample], prep, augment: bool = False):
+        self.transform = build_transforms(augment)
+        self.faces, self.labels = [], []
+        for s in samples:
+            face = prep.face_from_file(s.path)
+            if face is None:
+                print(f"[Dataset] Could not read {s.path.name}")
+                continue
+            if C.CNN_IN_CH == 1:
+                face = cv2.cvtColor(face, cv2.COLOR_BGR2GRAY)
+            self.faces.append(face)
+            self.labels.append(s.label)
 
     def __len__(self):
-        return len(self.samples)
+        return len(self.faces)
 
     def __getitem__(self, idx):
-        path, label = self.samples[idx]
-        img = cv2.imread(str(path), cv2.IMREAD_UNCHANGED)
-        if img is None:
-            img = np.zeros((64, 64), dtype=np.uint8)
-        if img.dtype == np.uint16:
-            img = cv2.normalize(img, None, 0, 255, cv2.NORM_MINMAX).astype(np.uint8)
-        elif img.dtype != np.uint8:
-            img = cv2.normalize(img, None, 0, 255, cv2.NORM_MINMAX).astype(np.uint8)
-        if C.CNN_IN_CH == 1:
-            if img.ndim == 3:
-                img = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
-        else:
-            if img.ndim == 2:
-                img = cv2.cvtColor(img, cv2.COLOR_GRAY2RGB)
-        return self.transform(img), label
+        return self.transform(self.faces[idx]), self.labels[idx]
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -507,7 +483,7 @@ class CNNTrainer:
         train_loader: DataLoader,
         val_loader:   DataLoader,
     ) -> Dict[str, List[float]]:
-        best_acc   = 0.0
+        best_acc   = -1.0
         no_improve = 0
 
         print(f"[Trainer] Device={self.device} | "
@@ -603,7 +579,6 @@ class CNNTrainer:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="CNN Emotion Classifiers")
     parser.add_argument("--train",   help="Dataset root for training")
-    parser.add_argument("--eval",    help="Dataset root for evaluation")
     parser.add_argument("--predict", help="Image path for single prediction")
     parser.add_argument("--gradcam", help="Image path for GradCAM")
     parser.add_argument("--weights", default="", help="Saved model .pt path")
@@ -617,27 +592,37 @@ if __name__ == "__main__":
     device = "cuda" if torch.cuda.is_available() else "cpu"
 
     if args.train:
-        ds  = IREmotionDataset(args.train, augment=True)
-        n   = len(ds)
-        nv  = int(n * 0.15); nt = n - nv
-        train_ds, val_ds = random_split(ds, [nt, nv],
-                                        generator=torch.Generator().manual_seed(42))
-        val_ds.dataset.transform = build_transforms(augment=False)
-        train_l = DataLoader(train_ds, batch_size=args.batch,
-                             shuffle=True, num_workers=2, pin_memory=True)
-        val_l   = DataLoader(val_ds,   batch_size=args.batch,
-                             shuffle=False, num_workers=2, pin_memory=True)
+        from core.preprocess import FacePreprocessor
+        from models.classical_ml import save_report
+        torch.manual_seed(42)
+        samples = load_samples(args.train)
+        prep = FacePreprocessor()
+        loaders = []
+        for name, idx in zip(("train", "validation", "test"), three_way_split(samples)):
+            part = [samples[i] for i in idx]
+            print(f"[Split] {name:<10} {len(part):>5} images, {len({s.person for s in part}):>3} people")
+            loaders.append(DataLoader(IREmotionDataset(part, prep, augment=name == "train"),
+                                      batch_size=args.batch, shuffle=name == "train"))
+        train_l, val_l, test_l = loaders
 
         model   = build_model(args.arch, pretrained=not args.no_pretrain)
         sp      = str(C.MODEL_DIR / f"{args.arch}.pt")
         trainer = CNNTrainer(model, save_path=sp, device=device, epochs=args.epochs)
-        history = trainer.train(train_l, val_l)
-        trainer.plot_history(
-            save_path=str(C.OUTPUT_DIR / f"{args.arch}_training.png"))
+        trainer.train(train_l, val_l)
+        trainer.plot_history(save_path=str(C.OUTPUT_DIR / f"{args.arch}_training.png"))
+
+        # Score the best saved version once, on people used for neither training nor tuning
+        model.load_weights(sp).to(device)
+        truth, guess = [], []
+        with torch.no_grad():
+            for imgs, labels in test_l:
+                guess += model(imgs.to(device)).argmax(1).cpu().tolist()
+                truth += labels.tolist()
+        save_report(args.arch, truth, guess)
 
     elif args.predict and args.weights:
         model = build_model(args.arch, pretrained=False)
-        model.load_state_dict(torch.load(args.weights, map_location="cpu")["state_dict"])
+        model.load_weights(args.weights)
         face  = cv2.imread(args.predict)
         probs = model.predict_proba(face)
         print(f"\nPrediction for: {args.predict}")
@@ -647,7 +632,7 @@ if __name__ == "__main__":
 
     elif args.gradcam and args.weights:
         model  = build_model(args.arch, pretrained=False)
-        model.load_state_dict(torch.load(args.weights, map_location="cpu")["state_dict"])
+        model.load_weights(args.weights)
         target = model.get_layer4() if hasattr(model, "get_layer4") \
                  else list(model.net.children())[-3]
         cam    = GradCAM(model, target)
@@ -657,7 +642,7 @@ if __name__ == "__main__":
         out_path = str(C.OUTPUT_DIR / "gradcam.jpg")
         cv2.imwrite(out_path, overlay)
         print(f"GradCAM saved → {out_path}")
-        print(f"Explained class: {C.EMOTIONS[cls_idx]} (idx={cls_idx})")
+        print(f"Explained class: {model.EMOTIONS[cls_idx]} (idx={cls_idx})")
 
     else:
         parser.print_help()

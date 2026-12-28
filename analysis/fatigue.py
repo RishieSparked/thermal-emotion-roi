@@ -68,7 +68,7 @@ class FatigueScorer:
     Per-frame fatigue scoring with rolling temporal smoothing.
 
     Scoring formula:
-      cognitive = stress×0.40 + arousal×0.30 + fear×0.20 + angry×0.10
+      cognitive = the weights in config.COGNITIVE_WEIGHTS
       physical  = sad×0.35   + disgust×0.30  + angry×0.20 + neutral×0.15
       alertness = happy×0.50 + surprise×0.30 + neutral×0.20
 
@@ -445,53 +445,47 @@ class SessionAnalyser:
 #  Standalone demo
 # ─────────────────────────────────────────────────────────────────────────────
 
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser(
-        description="Fatigue Scoring Engine Demo"
+def run_demo():
+    """Scores 50 synthetic frames and saves a sample report."""
+    print("[Demo] Running fatigue scoring with synthetic data ...")
+    scorer  = FatigueScorer(window=10)
+    session = SessionAnalyser(patient_id="DEMO_001")
+
+    np.random.seed(42)
+    for i in range(50):
+        probs = {e: float(v) for e, v in
+                 zip(C.EMOTIONS, np.random.dirichlet([1]*C.N_EMOTIONS))}
+        # Simulate rising strain
+        probs["fear"] = min(1.0, probs["fear"] + i * 0.01)
+        probs["sad"] = min(1.0, probs["sad"] + i * 0.005)
+        total = sum(probs.values())
+        probs = {k: v/total for k, v in probs.items()}
+
+        diff = {
+            "nasal_drop":    8.0 + i * 0.2,
+            "orbital_cool":  5.0,
+            "forehead_rise": 4.0 + i * 0.1,
+            "cheek_asym":    2.0,
+        }
+        temp = {r: {"mean": 130 + np.random.randn()*5,
+                    "std": 5.0}
+                for r in C.ROI_ORDER}
+
+        result = scorer.score(i, probs, temp, diff)
+        session.add(result)
+
+        if i % 10 == 0:
+            print(f"  Frame {i:3d}: {result.top_emotion:<12} "
+                  f"cog={result.cognitive_score:.3f} "
+                  f"phy={result.physical_score:.3f} "
+                  f"state={result.fatigue_state}")
+
+    session.print_summary()
+    session.plot_session(
+        save_path=str(C.OUTPUT_DIR / "demo_session_report.png")
     )
-    import argparse
-    parser.add_argument("--demo", action="store_true",
-                        help="Run with synthetic data")
-    args = parser.parse_args()
+    print(f"\n[Demo] Done. Check outputs/ folder.")
 
-    if args.demo:
-        print("[Demo] Running fatigue scoring with synthetic data ...")
-        scorer  = FatigueScorer(window=10)
-        session = SessionAnalyser(patient_id="DEMO_001")
 
-        np.random.seed(42)
-        for i in range(50):
-            probs = {e: float(v) for e, v in
-                     zip(C.EMOTIONS, np.random.dirichlet([1]*C.N_EMOTIONS))}
-            # Simulate rising stress
-            probs["stress"]  = min(1.0, probs["stress"]  + i * 0.01)
-            probs["arousal"] = min(1.0, probs["arousal"] + i * 0.005)
-            total = sum(probs.values())
-            probs = {k: v/total for k, v in probs.items()}
-
-            diff = {
-                "nasal_drop":    8.0 + i * 0.2,
-                "orbital_cool":  5.0,
-                "forehead_rise": 4.0 + i * 0.1,
-                "cheek_asym":    2.0,
-            }
-            temp = {r: {"mean": 130 + np.random.randn()*5,
-                        "std": 5.0}
-                    for r in C.ROI_ORDER}
-
-            result = scorer.score(i, probs, temp, diff)
-            session.add(result)
-
-            if i % 10 == 0:
-                print(f"  Frame {i:3d}: {result.top_emotion:<12} "
-                      f"cog={result.cognitive_score:.3f} "
-                      f"phy={result.physical_score:.3f} "
-                      f"state={result.fatigue_state}")
-
-        session.print_summary()
-        session.plot_session(
-            save_path=str(C.OUTPUT_DIR / "demo_session_report.png")
-        )
-        print(f"\n[Demo] Done. Check outputs/ folder.")
-    else:
-        parser.print_help()
+if __name__ == "__main__":
+    run_demo()

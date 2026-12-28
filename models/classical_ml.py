@@ -8,28 +8,24 @@ the training execution runtime and the pipeline inference wrappers.
 """
 
 import argparse
+import json
 import sys
-import traceback
 import pickle
 from pathlib import Path
-from typing import Dict, Optional, List, Tuple
-import cv2
+from typing import Dict, Optional
 import numpy as np
-import seaborn as sns
+import matplotlib
+matplotlib.use("Agg")
 import matplotlib.pyplot as plt
-from sklearn.model_selection import train_test_split
+import seaborn as sns
 from sklearn.svm import SVC
 from sklearn.ensemble import RandomForestClassifier
-from sklearn.metrics import classification_report, confusion_matrix
+from sklearn.metrics import accuracy_score, classification_report, confusion_matrix, f1_score
 import joblib
 
-# Import pipeline components and configuration
-sys.path.append(str(Path(__file__).parent.parent))
+sys.path.insert(0, str(Path(__file__).parent.parent))
 import config as C
-from core.face_detection import IRFaceDetector
-from core.face_alignment import FaceAligner
-from core.roi_extraction import ROIExtractor
-from core.feature_extraction import FeatureExtractor
+from core.dataset import folds_by_person, load_samples
 
 # ==============================================================================
 # SECTION 1: PIPELINE INFERENCE WRAPPERS (Required by pipeline.py)
@@ -143,139 +139,85 @@ class RFEmotionClassifier:
 
 
 # ==============================================================================
-# SECTION 2: TRAINING FRAMEWORK SUITE (ClassicalTrainer)
+# SECTION 2: TRAINING
 # ==============================================================================
-
 class ClassicalTrainer:
-    def __init__(self):
-        self.detector = IRFaceDetector()
-        self.aligner = FaceAligner()
-        self.roi_extractor = ROIExtractor()
-        self.feature_extractor = FeatureExtractor()
-        
-    def load_dataset(self, train_dir: Path, max_per_cls: int = None):
-        """Walks emotion subfolders, extracts micro-textures, and builds data arrays."""
-        X_list, y_list = [], []
-        
-        print(f"\nScanning dataset directory: {train_dir}")
-        for emotion in C.EMOTIONS:
-            emotion_path = train_dir / emotion
-            if not emotion_path.exists():
-                # Fallback for folder casing mismatch (e.g., config is lowercase but folder is uppercase)
-                emotion_path = train_dir / emotion.upper()
-                if not emotion_path.exists():
-                    print(f" Warning: Expected emotion folder missing: '{train_dir / emotion}'")
-                    continue
-                
-            # Grab supported image extensions
-            extensions = ["*.png", "*.jpg", "*.jpeg", "*.bmp", "*.tiff"]
-            img_paths = []
-            for ext in extensions:
-                img_paths.extend(list(emotion_path.glob(ext)))
-                
-            if max_per_cls:
-                img_paths = img_paths[:max_per_cls]
-                
-            print(f"Processing '{emotion}': found {len(img_paths)} files...")
-            processed_count = 0
-            
-            for p in img_paths:
-                try:
-                    img = cv2.imread(str(p), cv2.IMREAD_UNCHANGED)
-                    if img is None:
-                        print(f" [Skip] Could not read image matrix: {p.name}")
-                        continue
-                        
-                    # Normalize dynamic bit-depth ranges down to standard 8-bit matrices
-                    if img.dtype != np.uint8:
-                        img = cv2.normalize(img, None, 0, 255, cv2.NORM_MINMAX).astype(np.uint8)
-                    if img.ndim == 2:
-                        img = cv2.cvtColor(img, cv2.COLOR_GRAY2BGR)
-                        
-                    # Look for face with adaptive API checks to prevent AttributeError crashes
-                    det = None
-                    if hasattr(self.detector, 'detect_largest'):
-                        det = self.detector.detect_largest(img)
-                    elif hasattr(self.detector, 'detect'):
-                        det = self.detector.detect(img)
-                        if isinstance(det, list) and len(det) > 0:
-                            det = det[0] # Grab first detected bounding box metric
-                            
-                    # FALLBACK ENGINE: If face box isn't found, resize whole image instead of dropping it
-                    if det and isinstance(det, dict) and "box" in det:
-                        crop = self.detector.crop_face(img, det["box"])
-                        aligned = self.aligner.align(crop)
-                    else:
-                        aligned = cv2.resize(img, (C.ALIGNED_SIZE, C.ALIGNED_SIZE))
-                        
-                    # Extract region structures and calculate descriptor histograms
-                    grey_rois = self.roi_extractor.extract_enhanced(aligned)
-                    feat_vec = self.feature_extractor.extract_all_rois(grey_rois)
-                    
-                    X_list.append(feat_vec)
-                    y_list.append(C.EMOTION_IDX[emotion])
-                    processed_count += 1
-                    
-                except Exception as e:
-                    print(f"\n❌ ERROR encountered processing file: {p}")
-                    traceback.print_exc() # Show exactly what broke where
-                    continue
-                    
-            print(f" Successfully loaded: {processed_count}/{len(img_paths)} from '{emotion}'")
-            
-        if len(X_list) == 0:
-            raise ValueError(f"CRITICAL: Feature matrix is entirely empty. Double check {train_dir} paths.")
-            
-        return np.array(X_list), np.array(y_list)
+    """Scores each model on people it has never seen, then trains it on everyone."""
 
-    def train_and_evaluate(self, X, y, method="both"):
-        """Splits vectors, trains, and saves metrics/models."""
-        X_train, X_test, y_train, y_test = train_test_split(
-            X, y, test_size=0.2, random_state=42, stratify=y
-        )
-        
-        models = {}
-        if method in ["svm", "both"]:
-            models["svm"] = SVC(C=C.SVM_C, kernel="rbf", probability=True, random_state=42)
-        if method in ["rf", "both"]:
-            models["rf"] = RandomForestClassifier(n_estimators=C.RF_TREES, max_depth=15, random_state=42)
-            
-        for name, clf in models.items():
-            print(f"\n--- Training {name.upper()} Model Pipeline ---")
-            clf.fit(X_train, y_train)
-            
-            # Predict and evaluate metrics
-            preds = clf.predict(X_test)
-            print(f"\n[{name.upper()} Performance Report]")
-            print(classification_report(y_test, preds, target_names=C.EMOTIONS))
-            
-            # Export weight vectors to config-defined save directory
-            out_weight_path = C.MODEL_DIR / f"{name}.pkl"
-            joblib.dump(clf, out_weight_path)
-            print(f" Locked production weights target to: {out_weight_path}")
-            
-            # Save validation matrices
-            cm = confusion_matrix(y_test, preds)
-            plt.figure(figsize=(8, 6))
-            sns.heatmap(cm, annot=True, fmt="d", cmap="Blues", xticklabels=C.EMOTIONS, yticklabels=C.EMOTIONS)
-            plt.title(f"{name.upper()} Confusion Matrix Metrics")
-            plt.ylabel("True Emotional State")
-            plt.xlabel("Ensemble Predicted Label")
-            plt.tight_layout()
-            plt.savefig(C.OUTPUT_DIR / f"{name}_confusion_matrix.png")
-            plt.close()
+    def __init__(self):
+        from core.preprocess import FacePreprocessor
+        self.prep = FacePreprocessor()
+
+    def load_dataset(self, train_dir: Path, max_per_cls: Optional[int] = None):
+        X, kept = [], []
+        samples = load_samples(train_dir, max_per_cls)
+        for n, sample in enumerate(samples, 1):
+            face = self.prep.face_from_file(sample.path)
+            if face is None:
+                print(f" [Skip] Could not read {sample.path.name}")
+                continue
+            X.append(self.prep.features(face))
+            kept.append(sample)
+            if n % 200 == 0:
+                print(f"  features: {n}/{len(samples)}")
+        return np.array(X), kept
+
+    @staticmethod
+    def _model(name: str):
+        if name == "svm":
+            return SVC(C=C.SVM_C, kernel="rbf", probability=True, random_state=42)
+        return RandomForestClassifier(n_estimators=C.RF_TREES, max_depth=15, random_state=42, n_jobs=-1)
+
+    def train_and_evaluate(self, X, samples, method: str = "both", k: int = 5) -> Dict[str, dict]:
+        y = np.array([s.label for s in samples])
+        folds = folds_by_person(samples, k)
+        results = {}
+        for name in (["svm", "rf"] if method == "both" else [method]):
+            print(f"\n--- {name.upper()}: {len(folds)} rounds, each tested on people left out of training ---")
+            preds = np.full(len(y), -1)
+            for train, test in folds:
+                preds[test] = self._model(name).fit(X[train], y[train]).predict(X[test])
+            results[name] = save_report(name, y, preds)
+
+            final = self._model(name).fit(X, y)
+            out = C.MODEL_DIR / f"{name}.pkl"
+            joblib.dump(final, out)
+            print(f" Model trained on everyone, saved to {out}")
+        return results
+
+
+def save_report(name: str, y_true, y_pred) -> dict:
+    """Prints the scores and saves a confusion matrix and a .json beside it."""
+    labels = list(range(C.N_EMOTIONS))
+    print(classification_report(y_true, y_pred, labels=labels, target_names=C.EMOTIONS, zero_division=0))
+    scores = {
+        "model": name,
+        "split": "by person",
+        "test_images": int(len(y_true)),
+        "accuracy": round(float(accuracy_score(y_true, y_pred)), 4),
+        "macro_f1": round(float(f1_score(y_true, y_pred, labels=labels, average="macro", zero_division=0)), 4),
+    }
+    (C.OUTPUT_DIR / f"{name}_scores.json").write_text(json.dumps(scores, indent=2))
+    plt.figure(figsize=(8, 6))
+    sns.heatmap(confusion_matrix(y_true, y_pred, labels=labels), annot=True, fmt="d", cmap="Blues",
+                xticklabels=C.EMOTIONS, yticklabels=C.EMOTIONS)
+    plt.title(f"{name.upper()} on unseen people: {scores['accuracy']:.1%} accuracy")
+    plt.ylabel("True emotion")
+    plt.xlabel("Predicted emotion")
+    plt.tight_layout()
+    plt.savefig(C.OUTPUT_DIR / f"{name}_confusion_matrix.png")
+    plt.close()
+    return scores
+
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="IR Multimodal Classical Training Framework Suite")
-    parser.add_argument("--train", type=str, required=True, help="Base path to your thermal sorted directories")
-    parser.add_argument("--method", type=str, choices=["svm", "rf", "both"], default="both")
-    parser.add_argument("--max_per_cls", type=int, default=None, help="Caps images processed per class folder")
+    parser = argparse.ArgumentParser(description="Train the SVM and Random Forest")
+    parser.add_argument("--train", type=Path, required=True, help="Folder with one subfolder per emotion")
+    parser.add_argument("--method", choices=["svm", "rf", "both"], default="both")
+    parser.add_argument("--folds", type=int, default=5)
+    parser.add_argument("--max_per_cls", type=int, default=None, help="Use at most this many images per emotion")
     args = parser.parse_args()
-    
+
     trainer = ClassicalTrainer()
-    try:
-        X, y = trainer.load_dataset(Path(args.train), args.max_per_cls)
-        trainer.train_and_evaluate(X, y, args.method)
-        print("\n All training passes completed beautifully!")
-    except Exception as final_err:
-        print(f"\n Training sequence terminated prematurely due to error: {final_err}")
+    X, samples = trainer.load_dataset(args.train, args.max_per_cls)
+    trainer.train_and_evaluate(X, samples, args.method, args.folds)

@@ -28,3 +28,4 @@ __pycache__/
 .env
 .ipynb_checkpoints/
 .vscode/
+.pytest_cache/

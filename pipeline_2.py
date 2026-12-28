@@ -227,13 +227,13 @@ class HumanMonitorPipeline:
 
         # Stage 5: Loading ML Classifiers
         print(f"[Pipeline] Loading CNN Architecture: {cnn_arch}")
-        self.cnn = build_model(cnn_arch, pretrained=False if cnn_weights else True)
-        if cnn_weights and Path(cnn_weights).exists():
-            import torch
-            ckpt = torch.load(cnn_weights, map_location="cpu")
-            self.cnn.load_state_dict(ckpt["state_dict"])
-            print(f"[Pipeline] CNN weights loaded: {cnn_weights}")
-        self.cnn.eval()
+        # An untrained network would only add noise, so it is used once trained weights exist
+        self.cnn = None
+        resolved_cnn = Path(cnn_weights or C.MODEL_DIR / f"{cnn_arch}.pt")
+        if resolved_cnn.exists():
+            self.cnn = build_model(cnn_arch, pretrained=False).load_weights(str(resolved_cnn))
+        else:
+            print(f"[Pipeline] No trained CNN at {resolved_cnn}")
 
         self.svm = SVMEmotionClassifier()
         resolved_svm = svm_path or (C.MODEL_DIR / "svm.pkl")
@@ -244,6 +244,9 @@ class HumanMonitorPipeline:
         resolved_rf = rf_path or (C.MODEL_DIR / "rf.pkl")
         if resolved_rf and Path(resolved_rf).exists():
             self.rf.load(str(resolved_rf))
+
+        if self.cnn is None and not self.svm.is_fitted and not self.rf.is_fitted:
+            print("[Pipeline] WARNING: no trained models found. Every emotion will score the same.")
 
         # Fatigue Scoring & Analytics tracking
         self.scorer  = FatigueScorer()
@@ -283,7 +286,7 @@ class HumanMonitorPipeline:
             therm_diff = self.roi_ex.differential_analysis(temp_stats)
 
             # 4. Texture Feature Processing (LBP + HOG)
-            feat_vec = self.feat_ex.extract_all_rois(grey_rois)
+            feat_vec = self.feat_ex.extract_all_rois(self.roi_ex.extract_enhanced(aligned))
 
             # 5. ML Engine Ensemble Fusion
             probs = self._classify(aligned, feat_vec)
@@ -312,7 +315,7 @@ class HumanMonitorPipeline:
         """Combines CNN + SVM + RF arrays into unified output confidence."""
         preds = []
 
-        if self.classifier in ("cnn", "ensemble"):
+        if self.classifier in ("cnn", "ensemble") and self.cnn is not None:
             try:
                 preds.append(self.cnn.predict_proba(aligned))
             except Exception:
@@ -565,7 +568,7 @@ class HumanMonitorPipeline:
                         therm_diff = self.roi_ex.differential_analysis(temp_stats)
                         
                         # FIXED: Extracting from grey_rois consistently for training/inference stability
-                        feat_vec   = self.feat_ex.extract_all_rois(grey_rois)
+                        feat_vec   = self.feat_ex.extract_all_rois(self.roi_ex.extract_enhanced(aligned))
 
                         # Stage: emotion recognition (CNN + SVM + RF ensemble)
                         probs = self._classify(aligned_bgr, feat_vec)
@@ -663,7 +666,7 @@ if __name__ == "__main__":
     parser.add_argument("input_path", nargs="?", help="Local path parameter context details")
     args = parser.parse_args()
 
-    pipeline = HumanMonitorPipeline()
+    pipeline = HumanMonitorPipeline() if args.cmd != "demo" else None
 
     if args.cmd == "image":
         if not args.input_path:
@@ -680,5 +683,6 @@ if __name__ == "__main__":
         else:
             pipeline.process_video(args.input_path, show_live=True)
     elif args.cmd == "demo":
-        print("[Demo Mode Launcher Entry Activation]")
+        from analysis.fatigue import run_demo
+        run_demo()
         pass

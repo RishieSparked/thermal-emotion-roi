@@ -58,7 +58,9 @@ ROI_COLORS: Dict[str, Tuple[int, int, int]] = {
 }
 
 # ── YOLOv8 settings ───────────────────────────────────────────────────────────
-YOLO_WEIGHTS         = "yolov8n.pt"   # swap for IR fine-tuned weights
+# yolov8n.pt finds whole people. Put face weights next to this file to find faces.
+YOLO_FACE            = ROOT / "yolov8n-face.pt"
+YOLO_WEIGHTS         = str(YOLO_FACE) if YOLO_FACE.exists() else "yolov8n.pt"
 YOLO_IMGSZ           = 640
 YOLO_CONF            = 0.35
 YOLO_IOU             = 0.45
