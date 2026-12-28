@@ -4,7 +4,7 @@ Finds the images, trains every model and writes the scores to outputs/RESULTS.md
 
     python train_all.py                      # looks for the images by itself
     python train_all.py --data my_images     # one subfolder per emotion
-    python train_all.py --skip-cnn           # SVM and Random Forest only, much quicker
+    python train_all.py --skip-cnn           # no ResNet18, much quicker
 
 On Windows, double-click TRAIN.bat instead.
 """
@@ -43,6 +43,44 @@ def find_data() -> Path:
     raise SystemExit("No images found. Put them in my_dataset/thermal and run this again.")
 
 
+def find_visible(data: Path):
+    """The visible pictures, next to the thermal ones. None if there are none."""
+    for root in (data.parent, ROOT / "my_dataset", OLD / "my_dataset"):
+        for name in ("visible", "visual", "visual_sorted"):
+            folder = root / name
+            if folder.is_dir() and any(p.suffix.lower() in EXTS for p in folder.rglob("*")):
+                return folder
+    return None
+
+
+def fusion_lines() -> list:
+    r = json.loads((C.OUTPUT_DIR / "fusion_scores.json").read_text(encoding="utf-8"))
+    lines = ["", "## Visible + thermal fusion", "",
+             f"{r['images']} matched pairs from {r['clips']} clips of {r['people']} people. "
+             f"Emotions: {', '.join(r['emotions'])}. Five rounds, each tested on people left out of training.", "",
+             "| Version | Accuracy | 95% range | Macro F1 | Whole clips right |", "|---|---|---|---|---|"]
+    for name, s in r["scores"].items():
+        low, high = s["range_95"]
+        lines.append(f"| {name} | {s['accuracy']:.1%} | {low:.0%} to {high:.0%} | {s['macro_f1']:.1%} | {s['clip_accuracy']:.1%} |")
+    lines += [f"| Always guessing the most common emotion | {r['always_guessing_the_most_common']:.1%} | | | |", "",
+              "The range shows how much the score could move with other people. Where two ranges overlap a lot, "
+              "neither version is shown to be better."]
+    return lines
+
+
+def latex_results() -> None:
+    """The same scores as commands for a LaTeX report."""
+    r = json.loads((C.OUTPUT_DIR / "fusion_scores.json").read_text(encoding="utf-8"))
+    rows = [f"{name.replace('&', 'and')} & {s['accuracy']:.1%} & {s['range_95'][0]:.0%}--{s['range_95'][1]:.0%} "
+            f"& {s['macro_f1']:.1%} \\\\" for name, s in r["scores"].items()]
+    rows.append(f"Most common emotion & {r['always_guessing_the_most_common']:.1%} & & \\\\")
+    text = "\n".join(rows).replace("%", "\\%")
+    facts = "".join(f"\\newcommand{{\\{k}}}{{{v}}}\n" for k, v in (
+        ("numpairs", r["images"]), ("numclips", r["clips"]), ("numpeople", r["people"]),
+        ("emotionlist", ", ".join(r["emotions"])), ("resultrows", "\n" + text)))
+    (C.OUTPUT_DIR / "results.tex").write_text(facts, encoding="utf-8")
+
+
 def run(script: str, *args: str) -> bool:
     print(f"\n{'=' * 70}\n{script} {' '.join(args)}\n{'=' * 70}", flush=True)
     return subprocess.run([sys.executable, str(ROOT / script), *args], cwd=ROOT).returncode == 0
@@ -65,6 +103,9 @@ def write_results(samples, failed) -> Path:
               "ResNet18 is scored once, on one group of people.", "",
               "| Emotion | Images | People |", "|---|---|---|"]
     lines += [f"| {e} | {sum(s.label == i for s in samples)} | {len(people[e])} |" for i, e in enumerate(C.EMOTIONS)]
+    if "fusion" not in failed and (C.OUTPUT_DIR / "fusion_scores.json").exists():
+        lines += fusion_lines()
+        latex_results()
     few = [e for e in C.EMOTIONS if len(people[e]) < 5]
     if few:
         lines += ["", f"Too few people to judge fairly: {', '.join(few)}."]
@@ -78,6 +119,7 @@ def write_results(samples, failed) -> Path:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--data", type=Path, help="Folder with one subfolder per emotion")
+    parser.add_argument("--visible", type=Path, help="Folder with the visible pictures of the same moments")
     parser.add_argument("--skip-cnn", action="store_true")
     parser.add_argument("--epochs", type=int, default=C.CNN_EPOCHS)
     args = parser.parse_args()
@@ -96,6 +138,15 @@ def main() -> int:
     if not args.skip_cnn and not run("models/cnn_models.py", "--train", str(data), "--arch", "ResNet18",
                                      "--epochs", str(args.epochs)):
         failed.append("ResNet18")
+
+    visible = args.visible or find_visible(data)
+    if visible is None:
+        print("\nNo visible pictures found, so fusion is skipped.")
+        old = C.OUTPUT_DIR / "fusion_scores.json"
+        if old.exists():
+            failed.append("fusion")
+    elif not run("models/fusion.py", "--visible", str(visible), "--thermal", str(data)):
+        failed.append("fusion")
 
     out = write_results(samples, failed)
     print(f"\n{out.read_text(encoding='utf-8')}\nFinished in {(time.time() - start) / 60:.0f} minutes. Saved to {out}")

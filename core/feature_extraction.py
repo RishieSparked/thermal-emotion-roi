@@ -10,12 +10,12 @@ What this file does:
     → Captures thermal micro-texture (skin blood-flow patterns)
   • Extracts HOG (Histogram of Oriented Gradients) per ROI
     → Captures facial muscle gradient patterns
-  • Concatenates LBP + HOG across all 5 ROIs → single feature vector
+  • Concatenates LBP + HOG across all 6 ROIs → single feature vector
   • Feature vector feeds SVM and Random Forest classifiers
 
 Typical output dimensions (64×64 ROI, default params):
-  LBP : 26 bins × 5 ROIs = 130 features
-  HOG : ~324    × 5 ROIs = ~1620 features
+  LBP : 26 bins × 6 ROIs = 156 features
+  HOG : ~324    × 6 ROIs = ~1944 features
   Total: ~1750 features per face
 
 Run standalone:
@@ -235,12 +235,12 @@ class FeatureExtractor:
     """
     Full feature pipeline for one face:
       aligned face
-        → extract 5 grey ROIs
+        → extract 6 grey ROIs
         → CLAHE enhance each
         → LBP histogram per ROI
         → HOG feature vector per ROI
         → Concatenate LBP+HOG per ROI
-        → Stack all 5 ROIs → final feature vector
+        → Stack all 6 ROIs → final feature vector
 
     The final vector feeds the SVM and RF classifiers directly.
     The CNN receives the raw aligned face image (separate path).
@@ -297,8 +297,8 @@ class FeatureExtractor:
         enhance: bool = True,
     ) -> np.ndarray:
         """
-        Extract and concatenate features across all 5 ROIs.
-        Order: forehead, nasal_tip, left_cheek, right_cheek, periorbital
+        Extract and concatenate features across all 6 ROIs.
+        Order: config.ROI_ORDER
 
         Returns:
             Single flat float32 vector (length ~ 1750 for 64×64 ROIs)
@@ -331,7 +331,7 @@ class FeatureExtractor:
         """Compute total feature vector length analytically."""
         dummy = np.zeros(C.ROI_SIZE, dtype=np.uint8)
         roi_dim = len(self.extract_one_roi(dummy, enhance=False))
-        return 5 * roi_dim
+        return len(C.ROI_ORDER) * roi_dim
 
     # ─────────────────────────────────────────────────────────────────────────
     #  Visualisations
@@ -346,7 +346,7 @@ class FeatureExtractor:
         """
         2-row figure: top = LBP images, bottom = LBP histograms.
         """
-        fig, axes = plt.subplots(2, 5, figsize=(18, 6))
+        fig, axes = plt.subplots(2, len(C.ROI_ORDER), figsize=(20, 6))
         fig.patch.set_facecolor("#0a0a15")
 
         for i, name in enumerate(C.ROI_ORDER):
@@ -395,7 +395,7 @@ class FeatureExtractor:
         """
         2-row figure: top = original ROI, bottom = HOG gradient image.
         """
-        fig, axes = plt.subplots(2, 5, figsize=(18, 6))
+        fig, axes = plt.subplots(2, len(C.ROI_ORDER), figsize=(20, 6))
         fig.patch.set_facecolor("#0a0a15")
 
         for i, name in enumerate(C.ROI_ORDER):
@@ -448,7 +448,7 @@ class FeatureExtractor:
 
         im = axes[0].imshow(mat, aspect="auto", cmap="plasma",
                             interpolation="nearest")
-        axes[0].set_yticks(range(5))
+        axes[0].set_yticks(range(len(C.ROI_ORDER)))
         axes[0].set_yticklabels(C.ROI_ORDER, color="white", fontsize=9)
         axes[0].set_xlabel("Feature index", color="white")
         axes[0].set_title("Feature Vector Heatmap (LBP + HOG per ROI)",

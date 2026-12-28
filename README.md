@@ -1,6 +1,6 @@
-# Thermal emotion recognition from facial regions
+# Emotion recognition from thermal and visible faces
 
-Recognises seven emotions from thermal face images and turns them into a fatigue estimate, by measuring five regions of the face. Built during a research internship at the Department of Electrical Engineering, NIT Rourkela (May to July 2026), supervised by Prof. Anwesha Sengupta.
+Recognises emotions from face images by measuring six regions of the face, in a thermal picture, a visible picture, or both together. It also gives a fatigue estimate. Started during a research internship at the Department of Electrical Engineering, NIT Rourkela (May to July 2026), supervised by Prof. Anwesha Sengupta.
 
 Emotions: neutral, happy, sad, angry, fear, disgust, surprise.
 
@@ -8,10 +8,21 @@ Emotions: neutral, happy, sad, angry, fear, disgust, surprise.
 
 1. **Read the picture.** False-colour thermal images are turned back into a cool-to-hot scale (`core/thermal.py`). Plain greyscale would make green look hotter than red.
 2. **Find the face.** In thermal images it is the warm shape on a black background. In ordinary photos, YOLOv8 finds it and MediaPipe Face Mesh aligns it by the eyes.
-3. **Cut out five regions**: forehead, nasal tip, left cheek, right cheek and the area around the eyes (`core/roi_extraction.py`)
+3. **Cut out six regions**: forehead, nasal tip, left cheek, right cheek, the area around the eyes, and the mouth and chin (`core/roi_extraction.py`)
 4. **Describe each region** with LBP and HOG features (`core/feature_extraction.py`)
 5. **Classify the emotion** with an SVM, a Random Forest or a CNN: ResNet18, ResNet50 or EfficientNet-B0 (`models/`)
 6. **Score fatigue** over time as cognitive, physical and alertness scores (`analysis/fatigue.py`)
+7. **Watch for drowsiness** on an ordinary camera: closed eyes, yawns and a dropping head (`analysis/drowsiness.py`)
+
+### Visible and thermal together
+
+When both cameras caught the same moment, `models/fusion.py` joins them:
+
+1. Every region is described in each picture, which gives twelve descriptions per moment.
+2. A soft-attention layer learns how much each description should count, and adds them up with those weights.
+3. The result is averaged with an SVM and a Random Forest.
+
+The pictures are matched by region, not pixel by pixel. That would need a calibration of the two cameras, and most of the visible images are already cropped to the face.
 
 ## Install
 
@@ -33,6 +44,7 @@ python pipeline.py image photo.jpg
 python pipeline.py video clip.mp4
 python pipeline.py webcam
 python pipeline.py webcam-debug        # also shows each stage
+python pipeline.py pair visible.jpg thermal.jpg
 ```
 
 Results are saved in `outputs/`. No trained models are included. Until you train one, the app warns you and scores every emotion the same.
@@ -41,7 +53,7 @@ For ordinary photos and webcams, to detect faces instead of whole people, put YO
 
 ## Train
 
-On Windows, put the images in `my_dataset/thermal` and double-click `TRAIN.bat`. Anywhere else, run `python train_all.py`. Either one sorts the images, trains every model and writes the scores to `outputs/RESULTS.md`.
+On Windows, put the thermal images in `my_dataset/thermal`, the visible ones in `my_dataset/visible`, and double-click `TRAIN.bat`. Anywhere else, run `python train_all.py`. Either one sorts the images, trains every model and writes the scores to `outputs/RESULTS.md`.
 
 To run the steps yourself:
 
@@ -56,7 +68,10 @@ To run the steps yourself:
    ```
    python models/classical_ml.py --train my_dataset/thermal_sorted
    python models/cnn_models.py --train my_dataset/thermal_sorted --arch ResNet18
+   python models/fusion.py --visible my_dataset/visible --thermal my_dataset/thermal_sorted
    ```
+
+A visible and a thermal image belong together when their names match after the first field, as in `VI_IR_happy_roba1_1019.jpg` and `IR_IR_happy_roba1_1019.jpg`.
 
 The first run finds and aligns every face, and keeps them in `.cache/`. Later runs reuse them.
 
@@ -67,13 +82,14 @@ Each run prints how many people there are per emotion, and saves a confusion mat
 The images are video frames, so frames of one clip are almost identical. Every split here is **by person**: nobody appears in both training and test sets.
 
 - **SVM and Random Forest:** five rounds, each tested on people left out of training. The saved model is then trained on everyone.
+- **Fusion:** five rounds like the SVM. Visible only, thermal only, fusion, and fusion with attention are all tested on the same people. Emotions with fewer than five people are left out.
 - **CNNs:** separate people for training, validation and testing. The test people are used once, after training.
 
 The person is read from the file name (`core/dataset.py`). Check the printed count of people if your files are named differently.
 
 ## Results
 
-Scores with the split by person will be added after retraining.
+**Not yet available.** Scores with the split by person will be added here after training on the full dataset. `train_all.py` writes them to `outputs/RESULTS.md`.
 
 An earlier version split the frames at random and reached 85.1% with the SVM and 76.3% with the Random Forest, on 456 test images. Those figures are too high for new people, because frames of the same clip were in both sets. Its charts are in `docs/earlier_random_split`.
 
@@ -81,7 +97,8 @@ An earlier version split the frames at random and reached 85.1% with the SVM and
 
 - **Use the same kind of image you trained on.** Models trained on thermal images do not work on an ordinary webcam.
 - Many of the thermal images are clipped to white in the warmest areas, so the detail there is lost. Values are relative within a picture, not degrees.
-- The fatigue weights are set by hand and have not been validated. This is not a medical device.
+- Glasses and hair block heat, so regions behind them are less accurate in thermal images.
+- The fatigue and drowsiness weights are set by hand and have not been validated. This is not a medical device.
 - The dataset is small, so scores can change a lot with a few people more or less.
 
 ## Data
@@ -96,6 +113,9 @@ The dataset is not included, because it contains images of people's faces.
 | `config.py` | Labels, regions and settings |
 | `TRAIN.bat`, `train_all.py` | Do all the training in one go |
 | `organize_dataset.py` | Sorts images into emotion folders |
+| `core/pairs.py` | Matches visible and thermal images |
+| `models/fusion.py` | Attention, fusion and their scores |
+| `analysis/drowsiness.py` | Eyes, yawns and head position |
 | `core/dataset.py` | Labels, people and splits |
 | `core/thermal.py` | Reads false-colour thermal images and finds the face |
 | `core/preprocess.py` | Image steps shared by training and live prediction |

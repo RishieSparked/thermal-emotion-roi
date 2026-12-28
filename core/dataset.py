@@ -12,7 +12,7 @@ picture in both training and test sets. Every split here is by person instead.
 import re
 from collections import defaultdict
 from pathlib import Path
-from typing import Dict, List, NamedTuple, Optional, Tuple
+from typing import Dict, Iterable, List, NamedTuple, Optional, Tuple
 
 import numpy as np
 
@@ -28,7 +28,7 @@ ALIASES = {
 
 # Emotion codes that end a clip name, longest first
 CODES = {
-    "neutral":  ["neutral", "ne"],
+    "neutral":  ["neutral", "neu", "ne"],
     "happy":    ["happy", "ha", "h"],
     "sad":      ["sadness", "sad", "ss", "sa", "s"],
     "angry":    ["angry", "anger", "a", "an"],
@@ -67,11 +67,24 @@ def person_from_filename(filename: str) -> str:
     if where is None or where + 1 >= len(parts):
         return Path(filename).stem.lower()
     clip = parts[where + 1].lower().split()[0]
-    clip = re.sub(r"\d+[a-z]*$", "", clip)
+    clip = re.sub(r"(\d+[a-z]*|vx)$", "", clip)
     for code in CODES[canonical(parts[where])]:
         if clip.endswith(code) and len(clip) > len(code) + 1:
             return clip[: -len(code)]
     return clip
+
+
+def merge_typos(names: Iterable[str]) -> Dict[str, str]:
+    """
+    Joins names of five letters or more that have the same letters in another order.
+    A misspelt name would otherwise count as a new person, on both sides of a split.
+    """
+    seen: Dict[str, str] = {}
+    out = {}
+    for name in sorted(names):
+        key = "".join(sorted(name)) if len(name) >= 5 else name
+        out[name] = seen.setdefault(key, name)
+    return out
 
 
 def load_samples(root, max_per_cls: Optional[int] = None) -> List[Sample]:
@@ -91,6 +104,8 @@ def load_samples(root, max_per_cls: Optional[int] = None) -> List[Sample]:
             count[emotion] += 1
     if not samples:
         raise ValueError(f"No images found in {root}")
+    same = merge_typos({s.person for s in samples})
+    samples = [s._replace(person=same[s.person]) for s in samples]
     summarise(samples)
     missing = [e for e in C.EMOTIONS if not count[e]]
     if missing:

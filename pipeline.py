@@ -41,6 +41,8 @@ from core.preprocess        import FacePreprocessor
 from models.cnn_models    import build_model, IREmotionModel, ARCH_REGISTRY
 from models.classical_ml  import SVMEmotionClassifier, RFEmotionClassifier
 
+from analysis.drowsiness import DrowsinessTracker
+from core.thermal import is_false_colour
 from analysis.fatigue import FatigueScorer, SessionAnalyser, FrameResult
 
 
@@ -93,6 +95,10 @@ def draw_hud(
         cv2.rectangle(frame, (gx, by), (gx + fw, by + 20), col, -1)
         cv2.putText(frame, f"{label} {val:.2f}", (gx + 4, by + 14),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.40, (255, 255, 255), 1, cv2.LINE_AA)
+
+    if result.drowsiness is not None:
+        cv2.putText(frame, f"Drowsy: {result.drowsiness:.2f}", (gx, gy + 114),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.38, (200, 200, 200), 1, cv2.LINE_AA)
 
     # Dominant fatigue
     cv2.putText(frame, f"Fatigue: {result.dominant_fatigue}",
@@ -254,6 +260,8 @@ class HumanMonitorPipeline:
 
         # Fatigue Scoring & Analytics tracking
         self.scorer  = FatigueScorer()
+        self.drowsy  = DrowsinessTracker()
+        self.follow_drowsiness = False     # needs a stream of frames, so video and webcam turn it on
         self.session = SessionAnalyser(patient_id=patient_id)
 
         print(f"[Pipeline] Active Mode : {classifier}")
@@ -272,6 +280,7 @@ class HumanMonitorPipeline:
             C.OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
         results = []
+        thermal = is_false_colour(frame)
         # 1-2. Detection and alignment
         for fi, (box, aligned) in enumerate(self.prep.faces(frame)):
             # 3. ROI Extraction & Statistical Capture
@@ -287,6 +296,10 @@ class HumanMonitorPipeline:
 
             # 6. Fatigue Scoring Calculations
             result = self.scorer.score(frame_id, probs, temp_stats, therm_diff)
+            if self.follow_drowsiness and fi == 0 and not thermal:
+                points = self.landmark_ex.extract(self.detector.crop_face(frame, box))
+                if points is not None:
+                    result.drowsiness = self.drowsy.update(points)["score"]
             self.session.add(result)
             results.append(result)
             self.boxes.append(box)
@@ -336,6 +349,21 @@ class HumanMonitorPipeline:
         total = sum(fused.values()) + 1e-8
         return {e: v / total for e, v in fused.items()}
 
+    def process_pair(self, visible_path: str, thermal_path: str) -> Dict[str, float]:
+        """Emotion from a visible and a thermal picture of the same moment."""
+        from models.fusion import FusionModel, MODEL_PATH, describe
+        if not MODEL_PATH.exists():
+            raise FileNotFoundError(f"No fusion model at {MODEL_PATH}. Run train_all.py first.")
+        faces = [self.prep.face_from_file(Path(p)) for p in (visible_path, thermal_path)]
+        for face, path in zip(faces, (visible_path, thermal_path)):
+            if face is None:
+                raise FileNotFoundError(path)
+        model = FusionModel.load()
+        probs = model.predict(np.stack([describe(self.prep, f) for f in faces]))
+        for emotion in sorted(model.emotions, key=probs.get, reverse=True):
+            print(f"  {emotion:<10} {probs[emotion]:.1%}")
+        return probs
+
     def process_image(
         self, path: str, save_vis: bool = True
     ) -> List[FrameResult]:
@@ -381,6 +409,7 @@ class HumanMonitorPipeline:
         if not cap.isOpened():
             raise IOError(f"Cannot open target item: {path}")
 
+        self.follow_drowsiness, self.drowsy = True, DrowsinessTracker()
         fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
         w   = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
         h   = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
@@ -434,6 +463,7 @@ class HumanMonitorPipeline:
         print("\n[Webcam Monitoring Active] System Running Live Processing Loops...")
         print("  Q = Quit Loop | S = Save Final Analysis | V = Visualise ROI Overlay")
 
+        self.follow_drowsiness, self.drowsy = True, DrowsinessTracker()
         show_roi  = False
         fid       = 0
         t_prev    = time.time()
@@ -656,8 +686,9 @@ class HumanMonitorPipeline:
 # ── CLI Entry Point ───────────────────────────────────────────────────────────
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="IR Monitoring Execution CLI Launcher Mode Option Tracks")
-    parser.add_argument("cmd", choices=["image", "video", "webcam", "webcam-debug", "demo"])
+    parser.add_argument("cmd", choices=["image", "video", "webcam", "webcam-debug", "demo", "pair"])
     parser.add_argument("input_path", nargs="?", help="Local path parameter context details")
+    parser.add_argument("thermal_path", nargs="?", help="Thermal picture of the same moment, for 'pair'")
     args = parser.parse_args()
 
     pipeline = HumanMonitorPipeline() if args.cmd != "demo" else None
@@ -667,6 +698,11 @@ if __name__ == "__main__":
             print("Provide path to image target tracker item.")
         else:
             pipeline.process_image(args.input_path)
+    elif args.cmd == "pair":
+        if not args.input_path or not args.thermal_path:
+            print("Usage: python pipeline.py pair visible.jpg thermal.jpg")
+        else:
+            pipeline.process_pair(args.input_path, args.thermal_path)
     elif args.cmd == "webcam":
         pipeline.process_webcam()
     elif args.cmd == "webcam-debug":

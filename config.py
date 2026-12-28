@@ -42,8 +42,9 @@ ROI_COORDS: Dict[str, Tuple[float, float, float, float]] = {
     "left_cheek":  (0.03, 0.43, 0.31, 0.30),
     "right_cheek": (0.66, 0.43, 0.31, 0.30),
     "periorbital": (0.17, 0.27, 0.66, 0.19),
+    "perioral":    (0.27, 0.68, 0.46, 0.21),
 }
-ROI_ORDER = ["forehead", "nasal_tip", "left_cheek", "right_cheek", "periorbital"]
+ROI_ORDER = ["forehead", "nasal_tip", "left_cheek", "right_cheek", "periorbital", "perioral"]
 
 # CRITICAL FIX ALIAS: Keeps roi_extraction.py from throwing an AttributeError
 ROI_DEFS = ROI_COORDS
@@ -55,6 +56,7 @@ ROI_COLORS: Dict[str, Tuple[int, int, int]] = {
     "left_cheek":  (50,  220, 100),
     "right_cheek": (150,  50, 255),
     "periorbital": (255,  50, 150),
+    "perioral":    (0,   120, 220),
 }
 
 # ── YOLOv8 settings ───────────────────────────────────────────────────────────
@@ -92,6 +94,21 @@ CNN_DROPOUT  = 0.40
 # ── SVM / RF ─────────────────────────────────────────────────────────────────
 SVM_C        = 10.0
 RF_TREES     = 300
+
+# ── Visible + thermal fusion ──────────────────────────────────────────────────
+FUSION_PCA        = 16       # numbers kept per region and camera
+FUSION_HIDDEN     = 32
+FUSION_DROPOUT    = 0.30
+FUSION_EPOCHS     = 120
+FUSION_LR         = 3e-3
+FUSION_SEEDS      = 3        # networks averaged into one prediction
+MIN_PEOPLE        = 5        # emotions with fewer people cannot be tested fairly
+
+# ── Drowsiness from landmarks (visible camera) ────────────────────────────────
+EAR_CLOSED        = 0.20     # eye opening below this counts as closed
+MAR_YAWN          = 0.60     # mouth opening above this counts as a yawn
+NOD_DEGREES       = 15.0
+DROWSY_WEIGHTS    = {"eyes": 0.5, "thermal": 0.2, "head": 0.3}   # set by hand, not validated
 
 # ── Fatigue scoring ───────────────────────────────────────────────────────────
 FATIGUE_WINDOW      = 30

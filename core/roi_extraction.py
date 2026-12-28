@@ -4,7 +4,7 @@ core/roi_extraction.py
 STAGE 3 — ROI Extraction + Thermal Analysis
 
 What this file does:
-  • Crops 5 anatomical face regions from an aligned 256×256 face
+  • Crops 6 anatomical face regions from an aligned 256×256 face
   • Each ROI targets a specific physiological signal:
 
     ┌──────────────┬─────────────────────────────────────────────────────┐
@@ -15,6 +15,7 @@ What this file does:
     │ Left cheek   │ Emotional flushing (happy / anger)                  │
     │ Right cheek  │ Emotional flushing (happy / anger)                  │
     │ Periorbital  │ Fatigue drooping → cooling; Fear → widening         │
+    │ Perioral     │ Mouth and chin: smiling, yawning, mouth breathing   │
     └──────────────┴─────────────────────────────────────────────────────┘
 
   • Computes per-ROI temperature statistics (mean, std, max, gradient)
@@ -138,7 +139,7 @@ class ThermalPreprocessor:
 
 class ROIExtractor:
     """
-    Crops 5 anatomical regions from a geometrically aligned face image.
+    Crops 6 anatomical regions from a geometrically aligned face image.
 
     Design notes:
     ─────────────
@@ -169,7 +170,7 @@ class ROIExtractor:
 
     def extract(self, aligned_face: np.ndarray) -> Dict[str, np.ndarray]:
         """
-        Extract all 5 ROI patches from an aligned face.
+        Extract all 6 ROI patches from an aligned face.
 
         Args:
             aligned_face: 256×256 aligned face (grey or BGR)
@@ -331,7 +332,8 @@ class ROIExtractor:
         if not stats:
             return {}
 
-        means       = {k: v["mean"] for k, v in stats.items()}
+        # The mouth is left out, so talking and yawning do not move the baseline
+        means       = {k: v["mean"] for k, v in stats.items() if k != "perioral"}
         global_mean = float(np.mean(list(means.values())))
         global_std  = float(np.std(list(means.values()))) + 1e-6
 
@@ -440,13 +442,14 @@ class ROIExtractor:
         show:      bool           = False,
     ):
         """
-        Publication-quality 6-panel figure:
-        5 ROI patches (inferno colourmap) + ΔT differential bar chart.
+        Publication-quality figure:
+        6 ROI patches (inferno colourmap) + ΔT differential bar chart.
         """
         fig = plt.figure(figsize=(18, 4))
         fig.patch.set_facecolor("#0a0a15")
 
-        axes = [fig.add_subplot(1, 6, i + 1) for i in range(6)]
+        n = len(C.ROI_ORDER)
+        axes = [fig.add_subplot(1, n + 1, i + 1) for i in range(n + 1)]
 
         for i, name in enumerate(C.ROI_ORDER):
             ax  = axes[i]
@@ -467,13 +470,13 @@ class ROIExtractor:
             ax.set_xticks([]); ax.set_yticks([])
             ax.set_facecolor("#0a0a15")
 
-            if i == 4:
+            if i == n - 1:
                 cb = plt.colorbar(im, ax=ax, fraction=0.07, pad=0.04)
                 cb.ax.yaxis.set_tick_params(color="white")
                 plt.setp(plt.getp(cb.ax.axes, "yticklabels"), color="white")
 
         # ΔT differential panel
-        ax6 = axes[5]
+        ax6 = axes[n]
         ax6.set_facecolor("#0a0a15")
         if diff:
             keys = ["nasal_drop", "orbital_cool", "forehead_rise", "cheek_heat", "cheek_asym"]
@@ -506,7 +509,7 @@ class ROIExtractor:
         save_path: Optional[str] = None,
         show:      bool = False,
     ):
-        """Bar chart comparing mean temperature across all 5 ROIs."""
+        """Bar chart comparing mean temperature across all 6 ROIs."""
         names = list(stats.keys())
         means = [stats[n]["mean"] for n in names]
         stds  = [stats[n]["std"]  for n in names]

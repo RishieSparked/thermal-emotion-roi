@@ -8,7 +8,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 import pytest
 
 import config as C
-from core.dataset import Sample, emotion_from_filename, folds_by_person, person_from_filename, three_way_split
+from core.dataset import Sample, emotion_from_filename, folds_by_person, person_from_filename, three_way_split, merge_typos
 
 
 @pytest.mark.parametrize("name, emotion, person", [
@@ -22,10 +22,18 @@ from core.dataset import Sample, emotion_from_filename, folds_by_person, person_
     ("IR_IR_fear_robfe2_619.jpg", "fear", "rob"),
     ("IR_IR_surprise_robsup1_905.jpg", "surprise", "rob"),
     ("IR_IR_neutral_robNeutral_1008.jpg", "neutral", "rob"),
+    ("IR_IR_neutral_robneu_1008.jpg", "neutral", "rob"),
+    ("IR_IR_neutral_robnevx_1008.jpg", "neutral", "rob"),
 ])
 def test_file_names(name, emotion, person):
     assert emotion_from_filename(name) == emotion
     assert person_from_filename(name) == person
+
+
+def test_misspelt_names_are_one_person():
+    same = merge_typos(["robin", "roibn", "rob", "bro", "robert"])
+    assert same["robin"] == same["roibn"]
+    assert len(set(same.values())) == 4      # short names are left alone
 
 
 def fake_samples():

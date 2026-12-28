@@ -57,6 +57,7 @@ class FrameResult:
     intervention_flag: bool               # True if immediate action needed
     thermal_bonus_cog: float = 0.0        # IR bonus applied to cognitive
     thermal_bonus_phy: float = 0.0        # IR bonus applied to physical
+    drowsiness:        Optional[float] = None   # 0–1 from eyes, yawns and head, ordinary camera only
 
 
 # ─────────────────────────────────────────────────────────────────────────────
