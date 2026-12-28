@@ -29,3 +29,6 @@ __pycache__/
 .ipynb_checkpoints/
 .vscode/
 .pytest_cache/
+
+# Aligned faces kept between training runs (personal data)
+.cache/

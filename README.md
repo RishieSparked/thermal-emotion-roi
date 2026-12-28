@@ -6,8 +6,8 @@ Emotions: neutral, happy, sad, angry, fear, disgust, surprise.
 
 ## How it works
 
-1. **Find the face** with YOLOv8 (`core/face_detection.py`)
-2. **Align it** to 256 × 256 using MediaPipe Face Mesh landmarks (`core/face_alignment.py`)
+1. **Read the picture.** False-colour thermal images are turned back into a cool-to-hot scale (`core/thermal.py`). Plain greyscale would make green look hotter than red.
+2. **Find the face.** In thermal images it is the warm shape on a black background. In ordinary photos, YOLOv8 finds it and MediaPipe Face Mesh aligns it by the eyes.
 3. **Cut out five regions**: forehead, nasal tip, left cheek, right cheek and the area around the eyes (`core/roi_extraction.py`)
 4. **Describe each region** with LBP and HOG features (`core/feature_extraction.py`)
 5. **Classify the emotion** with an SVM, a Random Forest or a CNN: ResNet18, ResNet50 or EfficientNet-B0 (`models/`)
@@ -32,12 +32,12 @@ MediaPipe is kept below 0.10.30 because later versions removed the Face Mesh int
 python pipeline.py image photo.jpg
 python pipeline.py video clip.mp4
 python pipeline.py webcam
-python pipeline_2.py webcam-debug      # also shows each stage
+python pipeline.py webcam-debug        # also shows each stage
 ```
 
 Results are saved in `outputs/`. No trained models are included. Until you train one, the app warns you and scores every emotion the same.
 
-To detect faces instead of whole people, put YOLOv8 face weights in this folder as `yolov8n-face.pt`. They are used automatically.
+For ordinary photos and webcams, to detect faces instead of whole people, put YOLOv8 face weights in this folder as `yolov8n-face.pt`. They are used automatically.
 
 ## Train
 
@@ -53,6 +53,8 @@ To detect faces instead of whole people, put YOLOv8 face weights in this folder 
    python models/classical_ml.py --train my_dataset/thermal_sorted
    python models/cnn_models.py --train my_dataset/thermal_sorted --arch ResNet18
    ```
+
+The first run finds and aligns every face, and keeps them in `.cache/`. Later runs reuse them.
 
 Each run prints how many people there are per emotion, and saves a confusion matrix and a `_scores.json` in `outputs/`.
 
@@ -73,6 +75,8 @@ An earlier version split the frames at random and reached 85.1% with the SVM and
 
 ## Limitations
 
+- **Use the same kind of image you trained on.** Models trained on thermal images do not work on an ordinary webcam.
+- Many of the thermal images are clipped to white in the warmest areas, so the detail there is lost. Values are relative within a picture, not degrees.
 - The fatigue weights are set by hand and have not been validated. This is not a medical device.
 - The dataset is small, so scores can change a lot with a few people more or less.
 
@@ -84,12 +88,12 @@ The dataset is not included, because it contains images of people's faces.
 
 | File | Purpose |
 |---|---|
-| `pipeline.py`, `pipeline_2.py` | Full pipeline for images, video and webcam |
-| `fused_thermal_pipeline.py` | Earlier single-file version. Its own training does not measure accuracy |
-| `pipeline_fused_webcam.py` | Webcam view of the regions only |
+| `pipeline.py` | Full pipeline for images, video and webcam |
 | `config.py` | Labels, regions and settings |
 | `organize_dataset.py` | Sorts images into emotion folders |
 | `core/dataset.py` | Labels, people and splits |
+| `core/thermal.py` | Reads false-colour thermal images and finds the face |
 | `core/preprocess.py` | Image steps shared by training and live prediction |
 | `core/`, `models/`, `analysis/` | The stages above |
+| `legacy/` | Earlier standalone scripts, kept for reference |
 | `tests/` | Run with `python -m pytest tests` |

@@ -33,10 +33,10 @@ from config import (
 import config as C
 
 from core.face_detection    import IRFaceDetector, process_image as detect_image
-from core.face_alignment    import FaceAligner
-# FIXED: Pointing correctly to core.roi_extraction and importing ROIExtractor
+from core.face_alignment    import FaceAligner, FaceLandmarkExtractor
 from core.roi_extraction    import ROIExtractor, ThermalPreprocessor
 from core.feature_extraction import FeatureExtractor
+from core.preprocess        import FacePreprocessor
 
 from models.cnn_models    import build_model, IREmotionModel, ARCH_REGISTRY
 from models.classical_ml  import SVMEmotionClassifier, RFEmotionClassifier
@@ -119,6 +119,80 @@ def draw_hud(
 
 
 # ─────────────────────────────────────────────────────────────────────────────
+#  Multi-stage debug mosaic helpers
+# ─────────────────────────────────────────────────────────────────────────────
+
+DEBUG_PANEL = 256
+DEBUG_BAR_W = 340
+DEBUG_GAP   = 8
+EMO_COLORS = {
+    "neutral":  (200, 200, 200),
+    "happy":    (60, 220, 60),
+    "sad":      (230, 140, 40),
+    "angry":    (50, 50, 230),
+    "fear":     (200, 60, 200),
+    "disgust":  (40, 180, 180),
+    "surprise": (0, 215, 255),
+}
+
+
+def _fit_into(img: Optional[np.ndarray], size: int = DEBUG_PANEL) -> np.ndarray:
+    """Resize (letterboxed, keep aspect) into a size x size BGR panel."""
+    if img is None:
+        return np.zeros((size, size, 3), dtype=np.uint8)
+    if img.ndim == 2:
+        img = cv2.cvtColor(img, cv2.COLOR_GRAY2BGR)
+    h, w = img.shape[:2]
+    scale = size / max(h, w)
+    nh, nw = max(1, int(h * scale)), max(1, int(w * scale))
+    resized = cv2.resize(img, (nw, nh))
+    canvas = np.zeros((size, size, 3), dtype=np.uint8)
+    y0 = (size - nh) // 2
+    x0 = (size - nw) // 2
+    canvas[y0:y0 + nh, x0:x0 + nw] = resized
+    return canvas
+
+
+def _label_panel(img: np.ndarray, text: str) -> np.ndarray:
+    out = img.copy()
+    cv2.rectangle(out, (0, 0), (out.shape[1], 22), (25, 25, 25), -1)
+    cv2.putText(out, text, (6, 16), cv2.FONT_HERSHEY_SIMPLEX, 0.45,
+                (255, 255, 255), 1, cv2.LINE_AA)
+    return out
+
+
+def _draw_emotion_bars(probs: Dict[str, float], width: int = DEBUG_BAR_W,
+                        height: int = DEBUG_PANEL) -> np.ndarray:
+    panel = np.full((height, width, 3), (18, 18, 18), dtype=np.uint8)
+    emotions = C.EMOTIONS
+    n = len(emotions)
+    row_h = (height - 30) // n
+    max_bar_w = width - 120
+    top_emotion = max(probs, key=probs.get) if probs else None
+
+    for i, e in enumerate(emotions):
+        p = probs.get(e, 0.0)
+        y = 26 + i * row_h
+        color = EMO_COLORS.get(e, (180, 180, 180))
+        bold = 2 if e == top_emotion else 1
+        cv2.putText(panel, e, (6, y + row_h // 2 + 4),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.42, color, bold, cv2.LINE_AA)
+        bar_len = int(p * max_bar_w)
+        cv2.rectangle(panel, (90, y + 4), (90 + max_bar_w, y + row_h - 6),
+                      (45, 45, 45), -1)
+        cv2.rectangle(panel, (90, y + 4), (90 + bar_len, y + row_h - 6),
+                      color, -1)
+        cv2.putText(panel, f"{p*100:4.1f}%", (90 + max_bar_w + 6, y + row_h // 2 + 4),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.38, (230, 230, 230), 1, cv2.LINE_AA)
+    return panel
+
+
+def _hstack_padded(a: np.ndarray, b: np.ndarray, gap: int = DEBUG_GAP) -> np.ndarray:
+    h = max(a.shape[0], b.shape[0])
+    return np.hstack([a, np.zeros((h, gap, 3), np.uint8), b])
+
+
+# ─────────────────────────────────────────────────────────────────────────────
 #  Main Pipeline Class
 # ─────────────────────────────────────────────────────────────────────────────
 
@@ -134,6 +208,7 @@ class HumanMonitorPipeline:
         patient_id:   str  = "P001",
     ):
         self.classifier = classifier
+        self.boxes: List[Tuple[int, int, int, int]] = []   # one per result of the last frame
 
         print("\n" + "─" * 55)
         print("  IR Human Monitoring Pipeline  — Initialising Execution Order")
@@ -144,12 +219,15 @@ class HumanMonitorPipeline:
 
         # Stage 2: Alignment
         self.aligner  = FaceAligner()
+        self.landmark_ex = FaceLandmarkExtractor(static_image_mode=False)
 
-        # Stage 3: ROI Extraction (FIXED to use correct class)
+        # Stage 3: ROI Extraction
         self.roi_ex = ROIExtractor()
 
         # Stage 4: Feature Extraction
         self.feat_ex  = FeatureExtractor()
+
+        self.prep = FacePreprocessor(self.detector, self.aligner, self.roi_ex, self.feat_ex)
 
         # Stage 5: Loading ML Classifiers
         print(f"[Pipeline] Loading CNN Architecture: {cnn_arch}")
@@ -161,13 +239,11 @@ class HumanMonitorPipeline:
         else:
             print(f"[Pipeline] No trained CNN at {resolved_cnn}")
 
-        # FIXED: Try to locate trained SVM model automatically from defaults
         self.svm = SVMEmotionClassifier()
         resolved_svm = svm_path or (C.MODEL_DIR / "svm.pkl")
         if resolved_svm and Path(resolved_svm).exists():
             self.svm.load(str(resolved_svm))
 
-        # FIXED: Try to locate trained RF model automatically from defaults
         self.rf = RFEmotionClassifier()
         resolved_rf = rf_path or (C.MODEL_DIR / "rf.pkl")
         if resolved_rf and Path(resolved_rf).exists():
@@ -191,21 +267,13 @@ class HumanMonitorPipeline:
         prefix:   str  = "frame",
     ) -> List[FrameResult]:
         """Runs full integrated sequence on a frame matrix."""
-        # 1. Detection
-        detections = self.detector.detect(frame)
-        if not detections:
-            return []
+        self.boxes = []
+        if save_vis:
+            C.OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
         results = []
-        for fi, det in enumerate(detections):
-            # Crop
-            crop = self.detector.crop_face(frame, det["box"])
-            if crop.size == 0:
-                continue
-
-            # 2. Alignment
-            aligned = self.aligner.align(crop)
-
+        # 1-2. Detection and alignment
+        for fi, (box, aligned) in enumerate(self.prep.faces(frame)):
             # 3. ROI Extraction & Statistical Capture
             grey_rois  = self.roi_ex.extract_grey(aligned)
             temp_stats = self.roi_ex.thermal_stats(grey_rois)
@@ -221,8 +289,8 @@ class HumanMonitorPipeline:
             result = self.scorer.score(frame_id, probs, temp_stats, therm_diff)
             self.session.add(result)
             results.append(result)
+            self.boxes.append(box)
 
-            # Optional visual diagnostic exports
             if save_vis:
                 tag = f"{prefix}_f{frame_id:05d}_face{fi}"
                 roi_vis = self.roi_ex.draw_roi_boxes(aligned, stats=temp_stats)
@@ -281,15 +349,15 @@ class HumanMonitorPipeline:
         if frame.ndim == 2:
             frame = cv2.cvtColor(frame, cv2.COLOR_GRAY2BGR)
 
+        C.OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
         stem    = Path(path).stem
         results = self.process_frame(
             frame, frame_id=0, save_vis=save_vis, prefix=stem
         )
 
-        dets = self.detector.detect(frame)
         ann  = frame.copy()
-        for r, d in zip(results, dets):
-            ann = draw_hud(ann, r, d["box"])
+        for r, box in zip(results, self.boxes):
+            ann = draw_hud(ann, r, box)
         out = str(C.OUTPUT_DIR / f"{stem}_result.jpg")
         cv2.imwrite(out, ann)
         print(f"[Pipeline] Process Complete. Result saved → {out}")
@@ -320,11 +388,13 @@ class HumanMonitorPipeline:
 
         writer = None
         if save_out:
+            C.OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
             out_path = str(C.OUTPUT_DIR / f"{stem}_annotated.mp4")
             fourcc   = cv2.VideoWriter_fourcc(*"mp4v")
             writer   = cv2.VideoWriter(out_path, fourcc, fps, (w, h))
 
         all_results = []
+        latest      = []
         fid         = 0
 
         while True:
@@ -333,11 +403,11 @@ class HumanMonitorPipeline:
                 break
 
             if fid % skip == 0:
-                rs   = self.process_frame(frame, frame_id=fid)
-                dets = self.detector.detect(frame)
-                for r, d in zip(rs, dets):
-                    frame = draw_hud(frame, r, d["box"])
-                all_results.extend(rs)
+                latest = self.process_frame(frame, frame_id=fid)
+                all_results.extend(latest)
+            # Skipped frames keep the last reading, so the overlay does not flicker
+            for r, box in zip(latest, self.boxes):
+                frame = draw_hud(frame, r, box)
 
             if writer:
                 writer.write(frame)
@@ -374,22 +444,23 @@ class HumanMonitorPipeline:
                 break
 
             rs   = self.process_frame(frame, frame_id=fid)
-            dets = self.detector.detect(frame)
+            clean = frame.copy() if show_roi else None
 
-            for r, d in zip(rs, dets):
-                frame = draw_hud(frame, r, d["box"])
+            for r, box in zip(rs, self.boxes):
+                frame = draw_hud(frame, r, box)
 
                 if show_roi:
-                    crop    = self.detector.crop_face(frame, d["box"])
-                    aligned = self.aligner.align(crop)
-                    roi_vis = self.roi_ex.draw_roi_boxes(aligned, stats=self.roi_ex.thermal_stats(self.roi_ex.extract_grey(aligned)))
-                    ih, iw  = roi_vis.shape[:2]
-                    scale   = 180 / max(ih, iw)
-                    inset   = cv2.resize(roi_vis, (int(iw*scale), int(ih*scale)))
-                    fh, fw  = frame.shape[:2]
-                    bx      = fw - inset.shape[1] - 5
-                    by      = fh - inset.shape[0] - 40 if not (rs and rs[0].intervention_flag) else fh - inset.shape[0] - 70
-                    frame[by:by+inset.shape[0], bx:bx+inset.shape[1]] = inset
+                    crop    = self.detector.crop_face(clean, box)
+                    if crop.size > 0:
+                        aligned = self.aligner.align(crop)
+                        roi_vis = self.roi_ex.draw_roi_boxes(aligned, stats=self.roi_ex.thermal_stats(self.roi_ex.extract_grey(aligned)))
+                        ih, iw  = roi_vis.shape[:2]
+                        scale   = 180 / max(ih, iw)
+                        inset   = cv2.resize(roi_vis, (int(iw*scale), int(ih*scale)))
+                        fh, fw  = frame.shape[:2]
+                        bx      = fw - inset.shape[1] - 5
+                        by      = fh - inset.shape[0] - 40 if not (rs and rs[0].intervention_flag) else fh - inset.shape[0] - 70
+                        frame[by:by+inset.shape[0], bx:bx+inset.shape[1]] = inset
 
             t_now    = time.time()
             fps_live = 1.0 / max(t_now - t_prev, 1e-6)
@@ -413,15 +484,179 @@ class HumanMonitorPipeline:
 
     def save_report(self):
         """Saves current analysis summary trends graph distributions."""
+        C.OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
         self.session.print_summary()
         out = str(C.OUTPUT_DIR / "session_report.png")
         self.session.plot_session(save_path=out, show=False)
+
+    def process_webcam_debug(self, cam_id: int = 0):
+        """
+        Live multi-stage debug view + fatigue HUD, all in one window:
+          [1] Detection box on raw feed
+          [2] FaceMesh landmark overlay
+          [3] Aligned 256x256 face
+          [4] Aligned face with ROI boxes drawn on it
+          [5] Live 7-class emotion bar chart
+          Bottom strip: fatigue HUD (COG/PHY/ALT gauges, state, intervention flag)
+
+        Controls: q = quit | m = toggle full 468pt mesh | s = save frame | r = save session report
+        """
+        cap = cv2.VideoCapture(cam_id)
+        if not cap.isOpened():
+            raise IOError(f"Cannot open webcam index: {cam_id}")
+
+        print("\n[Debug Webcam] Live multi-stage pipeline + fatigue HUD running...")
+        print("  Q = Quit | M = Toggle full mesh | S = Save frame | R = Save session report")
+
+        draw_full_mesh = True
+        fid = 0
+        t_prev = time.time()
+        C.OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+
+        while True:
+            ret, frame = cap.read()
+            if not ret:
+                break
+
+            fps = 1.0 / max(time.time() - t_prev, 1e-6)
+            t_prev = time.time()
+
+            raw_panel  = frame.copy()
+            mesh_panel = frame.copy()
+            aligned_bgr = None
+            roi_panel   = None
+            probs       = {}
+            result      = None
+
+            detections = self.detector.detect(frame)
+
+            if detections:
+                box = detections[0]["box"]
+                x1, y1, x2, y2 = box
+                cv2.rectangle(raw_panel, (x1, y1), (x2, y2), (0, 255, 0), 2)
+                cv2.putText(raw_panel, f"Face {detections[0]['conf']:.2f}",
+                            (x1, max(0, y1 - 8)), cv2.FONT_HERSHEY_SIMPLEX,
+                            0.5, (0, 255, 0), 2)
+
+                crop = self.detector.crop_face(frame, box)
+
+                if crop.size > 0:
+                    # Stage: landmarks drawn back onto the full frame copy
+                    landmarks = self.landmark_ex.extract(crop)
+                    if landmarks is not None:
+                        mesh_crop = self.landmark_ex.draw_landmarks(
+                            crop, landmarks, draw_all=draw_full_mesh)
+                        ch, cw = mesh_crop.shape[:2]
+                        ph, pw = mesh_panel.shape[:2]
+                        y_end, x_end = min(y1 + ch, ph), min(x1 + cw, pw)
+                        if y1 >= 0 and x1 >= 0 and y_end > y1 and x_end > x1:
+                            mesh_panel[y1:y_end, x1:x_end] = mesh_crop[:y_end - y1, :x_end - x1]
+
+                    # Stage: alignment
+                    aligned_bgr, align_info = self.aligner.align_with_info(crop)
+
+                    if align_info.get("landmarks_found") and aligned_bgr is not None and aligned_bgr.size > 0:
+                        # Stage: ROI extraction + boxes
+                        roi_panel  = self.roi_ex.draw_roi_boxes(aligned_bgr, stats=None)
+                        grey_rois  = self.roi_ex.extract_grey(aligned_bgr)
+                        temp_stats = self.roi_ex.thermal_stats(grey_rois)
+                        therm_diff = self.roi_ex.differential_analysis(temp_stats)
+                        
+                        feat_vec   = self.feat_ex.extract_all_rois(self.roi_ex.extract_enhanced(aligned_bgr))
+
+                        # Stage: emotion recognition (CNN + SVM + RF ensemble)
+                        probs = self._classify(aligned_bgr, feat_vec)
+
+                        # Stage: fatigue scoring
+                        result = self.scorer.score(fid, probs, temp_stats, therm_diff)
+                        self.session.add(result)
+                    else:
+                        cv2.putText(raw_panel, "Alignment: no landmarks", (20, 60),
+                                    cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 255), 1)
+            else:
+                cv2.putText(raw_panel, "SCANNING: NO FACE DETECTED", (20, 30),
+                            cv2.FONT_HERSHEY_SIMPLEX, 0.55, (0, 0, 255), 2)
+
+            cv2.putText(raw_panel, f"FPS: {fps:.1f}", (20, raw_panel.shape[0] - 12),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.45, (0, 255, 0), 1)
+
+            # ── Compose mosaic ──
+            p_raw   = _label_panel(_fit_into(raw_panel),   "1. DETECTION")
+            p_mesh  = _label_panel(_fit_into(mesh_panel),  "2. LANDMARKS (m = toggle)")
+            p_align = _label_panel(_fit_into(aligned_bgr), "3. ALIGNED FACE")
+            p_roi   = _label_panel(_fit_into(roi_panel),   "4. ROI EXTRACTION")
+
+            top_row     = _hstack_padded(p_raw, p_mesh)
+            bottom_left = _hstack_padded(p_align, p_roi)
+
+            bars = _draw_emotion_bars(probs)
+            if probs:
+                top_e = max(probs, key=probs.get)
+                cv2.putText(bars, f"TOP: {top_e.upper()}  {probs[top_e]*100:.1f}%",
+                            (6, DEBUG_PANEL - 30), cv2.FONT_HERSHEY_SIMPLEX, 0.5,
+                            EMO_COLORS.get(top_e, (255, 255, 255)), 2, cv2.LINE_AA)
+            if result is not None:
+                sc = STATE_BGR.get(result.fatigue_state, (200, 200, 200))
+                cv2.putText(bars, f"FATIGUE: {result.fatigue_state}",
+                            (6, DEBUG_PANEL - 8), cv2.FONT_HERSHEY_SIMPLEX, 0.45,
+                            sc, 1, cv2.LINE_AA)
+            bars = _label_panel(bars, "5. LIVE EMOTION RECOGNITION")
+
+            bottom_row = _hstack_padded(bottom_left, bars)
+
+            if bottom_row.shape[1] < top_row.shape[1]:
+                pad = np.zeros((DEBUG_PANEL, top_row.shape[1] - bottom_row.shape[1], 3), np.uint8)
+                bottom_row = np.hstack([bottom_row, pad])
+            elif bottom_row.shape[1] > top_row.shape[1]:
+                pad = np.zeros((DEBUG_PANEL, bottom_row.shape[1] - top_row.shape[1], 3), np.uint8)
+                top_row = np.hstack([top_row, pad])
+
+            mosaic = np.vstack([top_row, np.zeros((DEBUG_GAP, top_row.shape[1], 3), np.uint8), bottom_row])
+
+            # ── Fatigue HUD strip along the bottom (FIXED window-resizing/flicker) ──
+            strip_h = 34
+            strip = np.full((strip_h, mosaic.shape[1], 3), (15, 15, 15), np.uint8)
+            if result is not None:
+                sc = STATE_BGR.get(result.fatigue_state, (200, 200, 200))
+                cv2.putText(strip, f"[{result.fatigue_state}]", (10, 23),
+                            cv2.FONT_HERSHEY_SIMPLEX, 0.55, sc, 2, cv2.LINE_AA)
+                cv2.putText(strip,
+                            f"COG {result.cognitive_score:.2f}   PHY {result.physical_score:.2f}   "
+                            f"ALT {result.alertness_score:.2f}   Dominant: {result.dominant_fatigue}",
+                            (140, 23), cv2.FONT_HERSHEY_SIMPLEX, 0.48, (220, 220, 220), 1, cv2.LINE_AA)
+                if result.intervention_flag:
+                    cv2.putText(strip, "INTERVENTION REQUIRED", (mosaic.shape[1] - 260, 23),
+                                cv2.FONT_HERSHEY_SIMPLEX, 0.5, (60, 76, 231), 2, cv2.LINE_AA)
+            else:
+                cv2.putText(strip, "[NO VISIBLE PATIENT ID FACE DETECTED]", (10, 23),
+                            cv2.FONT_HERSHEY_SIMPLEX, 0.48, (120, 120, 120), 1, cv2.LINE_AA)
+            
+            mosaic = np.vstack([mosaic, strip])
+
+            cv2.imshow("IR Pipeline — Live Debug + Fatigue HUD", mosaic)
+            key = cv2.waitKey(1) & 0xFF
+            if key == ord('q'):
+                break
+            elif key == ord('m'):
+                draw_full_mesh = not draw_full_mesh
+            elif key == ord('s'):
+                out_path = str(C.OUTPUT_DIR / f"debug_frame_{int(time.time())}.jpg")
+                cv2.imwrite(out_path, mosaic)
+                print(f"[Saved] {out_path}")
+            elif key == ord('r'):
+                self.save_report()
+
+            fid += 1
+
+        cap.release()
+        cv2.destroyAllWindows()
+        self.save_report()
 
 
 # ── CLI Entry Point ───────────────────────────────────────────────────────────
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="IR Monitoring Execution CLI Launcher Mode Option Tracks")
-    parser.add_argument("cmd", choices=["image", "video", "webcam", "demo"])
+    parser.add_argument("cmd", choices=["image", "video", "webcam", "webcam-debug", "demo"])
     parser.add_argument("input_path", nargs="?", help="Local path parameter context details")
     args = parser.parse_args()
 
@@ -434,6 +669,8 @@ if __name__ == "__main__":
             pipeline.process_image(args.input_path)
     elif args.cmd == "webcam":
         pipeline.process_webcam()
+    elif args.cmd == "webcam-debug":
+        pipeline.process_webcam_debug()
     elif args.cmd == "video":
         if not args.input_path:
             print("Provide processing target tracker video path.")

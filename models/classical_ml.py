@@ -163,9 +163,10 @@ class ClassicalTrainer:
         return np.array(X), kept
 
     @staticmethod
-    def _model(name: str):
+    def _model(name: str, probability: bool = False):
+        # Probabilities make SVM training several times slower and are only needed in the app
         if name == "svm":
-            return SVC(C=C.SVM_C, kernel="rbf", probability=True, random_state=42)
+            return SVC(C=C.SVM_C, kernel="rbf", probability=probability, random_state=42)
         return RandomForestClassifier(n_estimators=C.RF_TREES, max_depth=15, random_state=42, n_jobs=-1)
 
     def train_and_evaluate(self, X, samples, method: str = "both", k: int = 5) -> Dict[str, dict]:
@@ -179,9 +180,11 @@ class ClassicalTrainer:
                 preds[test] = self._model(name).fit(X[train], y[train]).predict(X[test])
             results[name] = save_report(name, y, preds)
 
-            final = self._model(name).fit(X, y)
+            final = self._model(name, probability=True).fit(X, y)
+            if name == "rf":
+                final.n_jobs = 1   # faster for one face at a time
             out = C.MODEL_DIR / f"{name}.pkl"
-            joblib.dump(final, out)
+            joblib.dump(final, out, compress=3)
             print(f" Model trained on everyone, saved to {out}")
         return results
 
