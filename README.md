@@ -41,6 +41,10 @@ For ordinary photos and webcams, to detect faces instead of whole people, put YO
 
 ## Train
 
+On Windows, put the images in `my_dataset/thermal` and double-click `TRAIN.bat`. Anywhere else, run `python train_all.py`. Either one sorts the images, trains every model and writes the scores to `outputs/RESULTS.md`.
+
+To run the steps yourself:
+
 1. Sort a flat folder of images into one folder per emotion. The emotion is read from the file name, and `anger` and `sadness` are understood as `angry` and `sad`.
 
    ```
@@ -90,6 +94,7 @@ The dataset is not included, because it contains images of people's faces.
 |---|---|
 | `pipeline.py` | Full pipeline for images, video and webcam |
 | `config.py` | Labels, regions and settings |
+| `TRAIN.bat`, `train_all.py` | Do all the training in one go |
 | `organize_dataset.py` | Sorts images into emotion folders |
 | `core/dataset.py` | Labels, people and splits |
 | `core/thermal.py` | Reads false-colour thermal images and finds the face |
