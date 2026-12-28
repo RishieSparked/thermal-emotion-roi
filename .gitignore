@@ -1,0 +1,30 @@
+# Face images and datasets: personal data, never commit
+my_dataset/
+visual_folder/
+data/
+roi_outputs/
+*.jpg
+*.jpeg
+*.bmp
+*.tif
+*.tiff
+
+# Trained models and downloaded weights
+saved_models/
+*.pt
+*.pth
+*.pkl
+
+# Generated output
+outputs/
+output/
+logs/
+
+# Python
+venv/
+.venv/
+__pycache__/
+*.pyc
+.env
+.ipynb_checkpoints/
+.vscode/
