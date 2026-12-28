@@ -85,7 +85,7 @@ The dataset is not included, because it contains images of people's faces.
 | File | Purpose |
 |---|---|
 | `pipeline.py`, `pipeline_2.py` | Full pipeline for images, video and webcam |
-| `fused_thermal_pipeline.py` | Earlier single-file version. Its own training still splits at random |
+| `fused_thermal_pipeline.py` | Earlier single-file version. Its own training does not measure accuracy |
 | `pipeline_fused_webcam.py` | Webcam view of the regions only |
 | `config.py` | Labels, regions and settings |
 | `organize_dataset.py` | Sorts images into emotion folders |
