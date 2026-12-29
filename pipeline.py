@@ -2,7 +2,22 @@
 """
 pipeline.py
 ===========
-MAIN ENTRY POINT — Full Integrated 10-Stage IR Human Monitoring Pipeline
+Human Monitoring System: emotion recognition and fatigue analysis in 12 stages
+
+     1  Read the picture, and turn false-colour thermal images back into heat
+     2  Find the face (YOLOv8, or the warm outline in thermal images)
+     3  Find 468 face points (MediaPipe Face Mesh)
+     4  Align the face
+     5  Bring every face to the same detail and enhance it
+     6  Cut out six regions
+     7  Measure each region's heat, and compare the regions
+     8  LBP texture features
+     9  HOG shape features
+    10  Recognise the emotion (SVM, Random Forest, CNN)
+    11  Score fatigue and drowsiness
+    12  Follow the session and write the report
+
+With --private, no picture of a face is written to disk, only numbers.
 """
 
 import os
@@ -10,6 +25,7 @@ import sys
 import cv2
 import time
 import argparse
+import csv
 import numpy as np
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
@@ -212,7 +228,9 @@ class HumanMonitorPipeline:
         rf_path:      Optional[str] = None,
         classifier:   str  = "ensemble",
         patient_id:   str  = "P001",
+        private:      bool = False,
     ):
+        self.private = private             # keep numbers only, never a picture
         self.classifier = classifier
         self.boxes: List[Tuple[int, int, int, int]] = []   # one per result of the last frame
 
@@ -255,7 +273,11 @@ class HumanMonitorPipeline:
         if resolved_rf and Path(resolved_rf).exists():
             self.rf.load(str(resolved_rf))
 
-        if self.cnn is None and not self.svm.is_fitted and not self.rf.is_fitted:
+        # Trained on emotion photos, so it is used for ordinary pictures only
+        from models.emotion_net import LiveEmotion
+        self.emotion_net = LiveEmotion() if classifier == "ensemble" and LiveEmotion.ready() else None
+
+        if self.emotion_net is None and self.cnn is None and not self.svm.is_fitted and not self.rf.is_fitted:
             print("[Pipeline] WARNING: no trained models found. Every emotion will score the same.")
 
         # Fatigue Scoring & Analytics tracking
@@ -275,6 +297,7 @@ class HumanMonitorPipeline:
         prefix:   str  = "frame",
     ) -> List[FrameResult]:
         """Runs full integrated sequence on a frame matrix."""
+        save_vis = save_vis and not self.private
         self.boxes = []
         if save_vis:
             C.OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
@@ -292,7 +315,7 @@ class HumanMonitorPipeline:
             feat_vec = self.feat_ex.extract_all_rois(self.roi_ex.extract_enhanced(aligned))
 
             # 5. ML Engine Ensemble Fusion
-            probs = self._classify(aligned, feat_vec)
+            probs = self._emotions(None if thermal else self.detector.crop_face(frame, box), aligned, feat_vec)
 
             # 6. Fatigue Scoring Calculations
             result = self.scorer.score(frame_id, probs, temp_stats, therm_diff)
@@ -314,6 +337,12 @@ class HumanMonitorPipeline:
                 )
 
         return results
+
+    def _emotions(self, crop: Optional[np.ndarray], aligned: np.ndarray, feat_vec: np.ndarray) -> Dict[str, float]:
+        """The emotion network for an ordinary face, the other models for a thermal one."""
+        if self.emotion_net is not None and crop is not None and crop.size:
+            return self.emotion_net.predict_proba(crop)
+        return self._classify(aligned, feat_vec)
 
     def _classify(
         self,
@@ -354,7 +383,11 @@ class HumanMonitorPipeline:
         from models.fusion import FusionModel, MODEL_PATH, describe
         if not MODEL_PATH.exists():
             raise FileNotFoundError(f"No fusion model at {MODEL_PATH}. Run train_all.py first.")
-        faces = [self.prep.face_from_file(Path(p)) for p in (visible_path, thermal_path)]
+        if self.private:      # face_from_file keeps a copy of the face
+            images = [cv2.imread(str(p), cv2.IMREAD_UNCHANGED) for p in (visible_path, thermal_path)]
+            faces = [None if i is None else self.prep.face(i) for i in images]
+        else:
+            faces = [self.prep.face_from_file(Path(p)) for p in (visible_path, thermal_path)]
         for face, path in zip(faces, (visible_path, thermal_path)):
             if face is None:
                 raise FileNotFoundError(path)
@@ -383,11 +416,14 @@ class HumanMonitorPipeline:
             frame, frame_id=0, save_vis=save_vis, prefix=stem
         )
 
-        ann  = frame.copy()
-        for r, box in zip(results, self.boxes):
-            ann = draw_hud(ann, r, box)
-        out = str(C.OUTPUT_DIR / f"{stem}_result.jpg")
-        cv2.imwrite(out, ann)
+        if self.private:
+            out = self.save_readings(results, stem)
+        else:
+            ann = frame.copy()
+            for r, box in zip(results, self.boxes):
+                ann = draw_hud(ann, r, box)
+            out = str(C.OUTPUT_DIR / f"{stem}_result.jpg")
+            cv2.imwrite(out, ann)
         print(f"[Pipeline] Process Complete. Result saved → {out}")
 
         for r in results:
@@ -416,7 +452,7 @@ class HumanMonitorPipeline:
         stem = Path(path).stem
 
         writer = None
-        if save_out:
+        if save_out and not self.private:
             C.OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
             out_path = str(C.OUTPUT_DIR / f"{stem}_annotated.mp4")
             fourcc   = cv2.VideoWriter_fourcc(*"mp4v")
@@ -451,6 +487,8 @@ class HumanMonitorPipeline:
             writer.release()
         if show_live:
             cv2.destroyAllWindows()
+        if self.private:
+            print(f"[Pipeline] Readings saved → {self.save_readings(all_results, stem)}")
         print(f"[Pipeline] Video processing loop finished. {fid} frames handled.")
         return all_results
 
@@ -511,6 +549,20 @@ class HumanMonitorPipeline:
         cap.release()
         cv2.destroyAllWindows()
         self.save_report()
+
+    @staticmethod
+    def save_readings(results: List[FrameResult], name: str) -> str:
+        """The readings as a table: no picture, and nothing a face could be drawn from."""
+        C.OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+        out = C.OUTPUT_DIR / f"{name}_readings.csv"
+        with open(out, "w", newline="", encoding="utf-8") as f:
+            table = csv.writer(f)
+            table.writerow(["frame", "emotion", "confidence", "cognitive", "physical", "alertness", "fatigue", "drowsiness"])
+            for r in results:
+                table.writerow([r.frame_id, r.top_emotion, round(r.top_emotion_conf, 4), round(r.cognitive_score, 4),
+                                round(r.physical_score, 4), round(r.alertness_score, 4), r.fatigue_state,
+                                "" if r.drowsiness is None else round(r.drowsiness, 4)])
+        return str(out)
 
     def save_report(self):
         """Saves current analysis summary trends graph distributions."""
@@ -595,7 +647,7 @@ class HumanMonitorPipeline:
                         feat_vec   = self.feat_ex.extract_all_rois(self.roi_ex.extract_enhanced(aligned_bgr))
 
                         # Stage: emotion recognition (CNN + SVM + RF ensemble)
-                        probs = self._classify(aligned_bgr, feat_vec)
+                        probs = self._emotions(crop, aligned_bgr, feat_vec)
 
                         # Stage: fatigue scoring
                         result = self.scorer.score(fid, probs, temp_stats, therm_diff)
@@ -669,6 +721,8 @@ class HumanMonitorPipeline:
                 break
             elif key == ord('m'):
                 draw_full_mesh = not draw_full_mesh
+            elif key == ord('s') and self.private:
+                print("Private mode: pictures are not saved.")
             elif key == ord('s'):
                 out_path = str(C.OUTPUT_DIR / f"debug_frame_{int(time.time())}.jpg")
                 cv2.imwrite(out_path, mosaic)
@@ -685,13 +739,14 @@ class HumanMonitorPipeline:
 
 # ── CLI Entry Point ───────────────────────────────────────────────────────────
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="IR Monitoring Execution CLI Launcher Mode Option Tracks")
+    parser = argparse.ArgumentParser(description="Human Monitoring System: emotion and fatigue from face images")
     parser.add_argument("cmd", choices=["image", "video", "webcam", "webcam-debug", "demo", "pair"])
     parser.add_argument("input_path", nargs="?", help="Local path parameter context details")
     parser.add_argument("thermal_path", nargs="?", help="Thermal picture of the same moment, for 'pair'")
+    parser.add_argument("--private", action="store_true", help="Save numbers only, never a picture of a face")
     args = parser.parse_args()
 
-    pipeline = HumanMonitorPipeline() if args.cmd != "demo" else None
+    pipeline = HumanMonitorPipeline(private=args.private) if args.cmd != "demo" else None
 
     if args.cmd == "image":
         if not args.input_path:

@@ -1,0 +1,80 @@
+{
+  "split": "by person",
+  "images": 215,
+  "people": 24,
+  "emotions": [
+    "neutral",
+    "happy",
+    "sad",
+    "fear",
+    "disgust",
+    "surprise"
+  ],
+  "always_guessing_the_most_common": 0.214,
+  "scores": {
+    "Visible, one picture": {
+      "accuracy": 0.3581,
+      "range_95": [
+        0.3004,
+        0.4183
+      ],
+      "macro_f1": 0.3251,
+      "clip_accuracy": 0.3774,
+      "other_groupings": 0.3321
+    },
+    "Thermal, one picture": {
+      "accuracy": 0.2372,
+      "range_95": [
+        0.1634,
+        0.3116
+      ],
+      "macro_f1": 0.2551,
+      "clip_accuracy": 0.2642,
+      "other_groupings": 0.2372
+    },
+    "Visible + thermal, one picture": {
+      "accuracy": 0.3814,
+      "range_95": [
+        0.3059,
+        0.4567
+      ],
+      "macro_f1": 0.351,
+      "clip_accuracy": 0.3962,
+      "other_groupings": 0.3363
+    },
+    "Visible, person's average": {
+      "accuracy": 0.4744,
+      "range_95": [
+        0.3925,
+        0.554
+      ],
+      "macro_f1": 0.4304,
+      "clip_accuracy": 0.5189,
+      "other_groupings": 0.4456
+    },
+    "Thermal, person's average": {
+      "accuracy": 0.3302,
+      "range_95": [
+        0.2584,
+        0.4
+      ],
+      "macro_f1": 0.3354,
+      "clip_accuracy": 0.3491,
+      "other_groupings": 0.3098
+    },
+    "Visible + thermal, person's average": {
+      "accuracy": 0.4744,
+      "range_95": [
+        0.3875,
+        0.5648
+      ],
+      "macro_f1": 0.4547,
+      "clip_accuracy": 0.5094,
+      "other_groupings": 0.4656
+    }
+  },
+  "shuffled_emotions": {
+    "mean": 0.1785,
+    "highest": 0.2977
+  }
+}

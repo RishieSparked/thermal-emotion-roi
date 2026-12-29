@@ -14,6 +14,7 @@ saved_models/
 *.pt
 *.pth
 *.pkl
+*.onnx
 
 # Generated output
 outputs/

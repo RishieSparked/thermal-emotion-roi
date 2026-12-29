@@ -1,18 +1,47 @@
-# Emotion recognition from thermal and visible faces
+# Human Monitoring System
 
-Recognises emotions from face images by measuring six regions of the face, in a thermal picture, a visible picture, or both together. It also gives a fatigue estimate. Started during a research internship at the Department of Electrical Engineering, NIT Rourkela (May to July 2026), supervised by Prof. Anwesha Sengupta.
+**Emotion recognition and fatigue analysis from thermal imaging, computer vision and machine learning.**
 
-Emotions: neutral, happy, sad, angry, fear, disgust, surprise.
+An end-to-end system that finds a face, measures six regions of it, recognises the emotion and scores fatigue. It works on thermal pictures, ordinary pictures, or both together. Started during a research internship at the Department of Electrical Engineering, NIT Rourkela (May to July 2026), supervised by Prof. Anwesha Sengupta.
 
-## How it works
+- **12-stage pipeline** with YOLOv8, MediaPipe Face Mesh, thermal region extraction, LBP and HOG features, SVM and Random Forest
+- **Privacy mode** that saves numbers only, never a picture of a face
+- **Thermal input**, which needs no light and no ordinary photo
+- **Tested on people the model has never seen**, with every score and its uncertainty reported below
 
-1. **Read the picture.** False-colour thermal images are turned back into a cool-to-hot scale (`core/thermal.py`). Plain greyscale would make green look hotter than red.
-2. **Find the face.** In thermal images it is the warm shape on a black background. In ordinary photos, YOLOv8 finds it and MediaPipe Face Mesh aligns it by the eyes.
-3. **Cut out six regions**: forehead, nasal tip, left cheek, right cheek, the area around the eyes, and the mouth and chin (`core/roi_extraction.py`)
-4. **Describe each region** with LBP and HOG features (`core/feature_extraction.py`)
-5. **Classify the emotion** with an SVM, a Random Forest or a CNN: ResNet18, ResNet50 or EfficientNet-B0 (`models/`)
-6. **Score fatigue** over time as cognitive, physical and alertness scores (`analysis/fatigue.py`)
-7. **Watch for drowsiness** on an ordinary camera: closed eyes, yawns and a dropping head (`analysis/drowsiness.py`)
+Emotions: neutral, happy, sad, angry, fear, disgust, surprise. Built with Python, OpenCV, scikit-learn, NumPy and PyTorch.
+
+## The 12 stages
+
+| | Stage | Where |
+|---|---|---|
+| 1 | Read the picture, and turn false-colour thermal images back into a cool-to-hot scale | `core/thermal.py` |
+| 2 | Find the face: YOLOv8 in ordinary photos, the warm outline in thermal images | `core/face_detection.py` |
+| 3 | Find 468 face points with MediaPipe Face Mesh (ordinary photos) | `core/face_alignment.py` |
+| 4 | Align the face by the eyes (ordinary photos) | `core/face_alignment.py` |
+| 5 | Bring every face to the same detail, then enhance it | `core/preprocess.py` |
+| 6 | Cut out six regions: forehead, nasal tip, both cheeks, around the eyes, mouth and chin | `core/roi_extraction.py` |
+| 7 | Measure the heat in each region, and compare the regions | `core/roi_extraction.py` |
+| 8 | Describe the texture with LBP | `core/feature_extraction.py` |
+| 9 | Describe the shape with HOG | `core/feature_extraction.py` |
+| 10 | Recognise the emotion with an SVM, a Random Forest and a CNN | `models/` |
+| 11 | Score cognitive fatigue, physical fatigue and alertness, and watch for closed eyes, yawns and a dropping head | `analysis/` |
+| 12 | Follow the session over time and write the report | `analysis/fatigue.py` |
+
+## Real time
+
+`python pipeline.py webcam` finds every face in view and shows the emotion and fatigue readings on it as they change. It finds faces, but it does not recognise who somebody is.
+
+## Privacy
+
+Add `--private` to any command:
+
+```
+python pipeline.py image thermal.png --private
+python pipeline.py webcam --private
+```
+
+Emotions, fatigue scores and the session chart are saved. No picture or video of a face is written to disk, and a test checks this. With a thermal camera, no ordinary photo of the person is needed at any point. Training is different: it reads the pictures you give it and keeps aligned faces in `.cache/`, which you can delete afterwards.
 
 ### Visible and thermal together
 
@@ -23,6 +52,16 @@ When both cameras caught the same moment, `models/fusion.py` joins them:
 3. The result is averaged with an SVM and a Random Forest.
 
 The pictures are matched by region, not pixel by pixel. That would need a calibration of the two cameras, and most of the visible images are already cropped to the face.
+
+### A network that already knows emotions
+
+`models/emotion_net.py` describes each face with a network trained on a large set of emotion photos ([EmotiEffLib](https://github.com/sb-ai-lab/EmotiEffLib), trained on AffectNet), then learns this dataset's emotions from that. This gives the best results here. Download `enet_b0_8_best_vgaf.onnx` from [its model folder](https://github.com/sb-ai-lab/EmotiEffLib/tree/main/models/affectnet_emotions/onnx), then run:
+
+```
+python models/emotion_net.py --weights enet_b0_8_best_vgaf.onnx --visible my_dataset/visible --thermal my_dataset/thermal_sorted
+```
+
+`TRAIN.bat` and `train_all.py` do this by themselves if the file is in this folder or the one above it. Once trained, the app uses it for ordinary photos, video and the webcam. It then judges one picture at a time. Thermal images still go to the SVM, Random Forest and CNN.
 
 ## Install
 
@@ -45,6 +84,7 @@ python pipeline.py video clip.mp4
 python pipeline.py webcam
 python pipeline.py webcam-debug        # also shows each stage
 python pipeline.py pair visible.jpg thermal.jpg
+python pipeline.py image photo.jpg --private   # saves numbers only
 ```
 
 Results are saved in `outputs/`. No trained models are included. Until you train one, the app warns you and scores every emotion the same.
@@ -99,9 +139,17 @@ Trained and tested on 215 matched pairs: two moments from each of 106 clips, 24 
 | Fusion + attention, 5 regions | 21.9% | 16% to 28% | 21.9% |
 | Fusion + attention, 6 regions | 19.5% | 15% to 24% | 19.6% |
 | Fusion + attention + SVM + Random Forest | 29.3% | 23% to 36% | 26.6% |
+| **Emotion network, visible + thermal, one picture** | **38.1%** | 31% to 46% | 35.1% |
+| **Emotion network, visible + thermal, person's average** | **47.4%** | 39% to 56% | 45.5% |
 | Always guessing the most common emotion | 21.4% | | |
 
-**On this dataset, none of the versions recognises emotions of new people reliably.** The best one, the full ensemble, is a little above guessing. Compared person by person it beats thermal only by 8.4 points (95% range 2.3 to 15.1). It is the best of several versions, so the real gain may be smaller. Attention alone does not help.
+**The best versions are right about half the time, among six emotions, on people it has never seen.** That is more than twice as good as guessing, and not yet good enough for real use.
+
+"Person's average" compares each picture with the average of all of that person's pictures. It uses no labels, but the system must first see several pictures of the person showing different emotions. For a single picture of a stranger, use the "one picture" score. With the people grouped in ten other ways, the two scores average 33.6% and 46.6%.
+
+The gain is not a quirk of the photos. Image size, colour, brightness and the picture outside the face all score 21% or less, and shuffling the emotions within each person gives 17.8%. Most of the gain comes from the visible picture: alone it reaches 47.4% too, and thermal alone 33.0%.
+
+Among the versions built from LBP and HOG, the full ensemble is only a little above guessing. Compared person by person it beats thermal only by 8.4 points (95% range 2.3 to 15.1). It is the best of several versions, so the real gain may be smaller. Attention alone does not help.
 
 Why earlier scores looked much better:
 
@@ -109,13 +157,31 @@ Why earlier scores looked much better:
 - **The image size gives the emotion away.** The width and height of the thermal files alone predict the emotion with 58.6% accuracy. Every face is now brought to the same sharpness first.
 - **Some visible pictures are empty**, mostly those labelled fear. They are left out.
 
-Also tried, without a clear gain: pretrained CNN features (EfficientNet-Lite0), and comparing each person with their own neutral picture. A network trained only on facial expressions called almost all of the visible pictures neutral or fear, so most of these faces show little expression.
+### Deep training
+
+`experiments/fine_tune.py` trains the deepest layers of the emotion network on this dataset. All scores use the person's average, visible and thermal together:
+
+| Version | First grouping | New grouping |
+|---|---|---|
+| Emotion network as it is | 47.4% | 43.7% |
+| Deep-trained | 43.3% | 44.7% |
+| **Average of both** | **52.6%** | **48.8%** |
+
+Averaging the two was tried after seeing the first scores, so it was tested again with the people grouped in a new way. Both times it added about 5 points. Expect about 50%, not the higher number.
+
+A ResNet18 trained from scratch on the visible pictures reaches 26.5%. With 24 people there is too little to learn faces from zero.
+
+Also tried, without a clear gain: features from a network trained on general photos (EfficientNet-Lite0), and comparing the LBP and HOG features with each person's own neutral picture.
 
 For comparison, on posed thermal expressions from another dataset, [Kopaczka et al. (2019)](https://doi.org/10.1109/TIM.2018.2884364) report 46.7% for eight emotions on people left out of training. Human raters reached 42.0%.
 
 The charts are in `docs/results`. `train_all.py` scores all frames, adds EfficientNet-B0 features, and writes `outputs/RESULTS.md`.
 
 An earlier version split the frames at random and reached 85.1% with the SVM and 76.3% with the Random Forest, on 456 test images. Those figures are too high for new people, because frames of the same clip were in both sets. Its charts are in `docs/earlier_random_split`.
+
+## Where it could be used
+
+Driver monitoring, industrial safety, healthcare, mental health, human-computer interaction and remote patient monitoring. These are the areas the project explores, not uses it has been approved or tested for. The accuracy above is too low for decisions about people.
 
 ## Limitations
 
@@ -139,10 +205,12 @@ The dataset is not included, because it contains images of people's faces.
 | `organize_dataset.py` | Sorts images into emotion folders |
 | `core/pairs.py` | Matches visible and thermal images |
 | `models/fusion.py` | Attention, fusion and their scores |
+| `models/emotion_net.py` | Network trained on emotion photos, and its scores |
 | `analysis/drowsiness.py` | Eyes, yawns and head position |
 | `core/dataset.py` | Labels, people and splits |
 | `core/thermal.py` | Reads false-colour thermal images and finds the face |
 | `core/preprocess.py` | Image steps shared by training and live prediction |
 | `core/`, `models/`, `analysis/` | The stages above |
+| `experiments/` | Deep training of the emotion network |
 | `legacy/` | Earlier standalone scripts, kept for reference |
 | `tests/` | Run with `python -m pytest tests` |

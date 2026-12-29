@@ -26,7 +26,7 @@ if errorlevel 1 (
 goto train
 
 :check
-"%PY%" -c "import cv2, mediapipe, torch, torchvision, sklearn, skimage, seaborn, joblib, ultralytics; mediapipe.solutions" >nul 2>nul
+"%PY%" -c "import cv2, mediapipe, torch, torchvision, sklearn, skimage, seaborn, joblib, ultralytics, onnx, onnxruntime; mediapipe.solutions" >nul 2>nul
 if not errorlevel 1 goto train
 if exist "%~dp0venv\Scripts\python.exe" (
   "%~dp0venv\Scripts\python.exe" -m pip install -r requirements.txt

@@ -53,6 +53,24 @@ def find_visible(data: Path):
     return None
 
 
+def find_emotion_net():
+    """The network trained on emotion photos, wherever it was downloaded to. None if missing."""
+    for folder in (ROOT, C.MODEL_DIR, ROOT.parent, ROOT.parent.parent):
+        found = sorted(folder.glob("enet_b0_8*.onnx")) + [f for f in [folder / "emotion_net.onnx"] if f.exists()]
+        if found:
+            return found[0]
+    return None
+
+
+def emotion_net_lines() -> list:
+    r = json.loads((C.OUTPUT_DIR / "emotion_net_scores.json").read_text(encoding="utf-8"))
+    lines = ["", "## Emotion network", "", "Tested on people left out of training. \"Person's average\" compares each "
+             "picture with the average of that person's pictures, so it needs several of them.", "",
+             "| Version | Accuracy | 95% range | Macro F1 | Other groupings |", "|---|---|---|---|---|"]
+    return lines + [f"| {k} | {v['accuracy']:.1%} | {v['range_95'][0]:.0%} to {v['range_95'][1]:.0%} | {v['macro_f1']:.1%} "
+                    f"| {v['other_groupings']:.1%} |" for k, v in r["scores"].items()]
+
+
 def fusion_lines() -> list:
     r = json.loads((C.OUTPUT_DIR / "fusion_scores.json").read_text(encoding="utf-8"))
     lines = ["", "## Visible + thermal fusion", "",
@@ -112,6 +130,8 @@ def write_results(samples, failed) -> Path:
     if "fusion" not in failed and (C.OUTPUT_DIR / "fusion_scores.json").exists():
         lines += fusion_lines()
         latex_results()
+    if "emotion network" not in failed and (C.OUTPUT_DIR / "emotion_net_scores.json").exists():
+        lines += emotion_net_lines()
     few = [e for e in C.EMOTIONS if 0 < len(people[e]) < 5]
     if few:
         lines += ["", f"Too few people to judge fairly: {', '.join(few)}."]
@@ -153,6 +173,12 @@ def main() -> int:
             failed.append("fusion")
     elif not run("models/fusion.py", "--visible", str(visible), "--thermal", str(data)):
         failed.append("fusion")
+
+    weights = find_emotion_net()
+    if weights is None:
+        print("\nNo enet_b0_8 .onnx file found, so the emotion network is skipped. The README says where to get it.")
+    elif visible is not None and not run("models/emotion_net.py", "--weights", str(weights), "--visible", str(visible), "--thermal", str(data)):
+        failed.append("emotion network")
 
     out = write_results(samples, failed)
     print(f"\n{out.read_text(encoding='utf-8')}\nFinished in {(time.time() - start) / 60:.0f} minutes. Saved to {out}")
