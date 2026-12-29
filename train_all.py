@@ -112,7 +112,7 @@ def write_results(samples, failed) -> Path:
     if "fusion" not in failed and (C.OUTPUT_DIR / "fusion_scores.json").exists():
         lines += fusion_lines()
         latex_results()
-    few = [e for e in C.EMOTIONS if len(people[e]) < 5]
+    few = [e for e in C.EMOTIONS if 0 < len(people[e]) < 5]
     if few:
         lines += ["", f"Too few people to judge fairly: {', '.join(few)}."]
     if failed:

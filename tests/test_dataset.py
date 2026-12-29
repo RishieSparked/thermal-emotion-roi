@@ -41,6 +41,20 @@ def fake_samples():
             for i, e in enumerate(C.EMOTIONS) for p in range(12) for f in range(5)]
 
 
+def test_people_csv_and_missing_emotions(tmp_path):
+    from core.dataset import load_samples
+    for emotion in ("happy", "sad"):
+        (tmp_path / emotion).mkdir()
+        for i in range(2):
+            (tmp_path / emotion / f"{i}.png").touch()
+    rows = [f"{e}/{i}.png,subject{i}" for e in ("happy", "sad") for i in range(2)]
+    (tmp_path / "people.csv").write_text("file,person\n" + "\n".join(rows))
+    assert {s.person for s in load_samples(tmp_path)} == {"subject0", "subject1"}
+    (tmp_path / "happy" / "new.png").touch()
+    with pytest.raises(ValueError):
+        load_samples(tmp_path)
+
+
 def test_no_person_is_in_both_sides():
     samples = fake_samples()
     for train, test in folds_by_person(samples, 5):

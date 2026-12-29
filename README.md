@@ -85,7 +85,7 @@ The images are video frames, so frames of one clip are almost identical. Every s
 - **Fusion:** five rounds like the SVM. Visible only, thermal only, fusion, and fusion with attention are all tested on the same people. Emotions with fewer than five people are left out.
 - **CNNs:** separate people for training, validation and testing. The test people are used once, after training.
 
-The person is read from the file name (`core/dataset.py`). Check the printed count of people if your files are named differently.
+The person is read from the file name (`core/dataset.py`). For a dataset with other names, put a `people.csv` next to the emotion folders, with the columns `file` (such as `happy/001.png`) and `person`. Then run `python train_all.py --data that_folder`. Emotions the dataset does not have are skipped.
 
 ## Results
 
@@ -110,6 +110,8 @@ Why earlier scores looked much better:
 - **Some visible pictures are empty**, mostly those labelled fear. They are left out.
 
 Also tried, without a clear gain: pretrained CNN features (EfficientNet-Lite0), and comparing each person with their own neutral picture. A network trained only on facial expressions called almost all of the visible pictures neutral or fear, so most of these faces show little expression.
+
+For comparison, on posed thermal expressions from another dataset, [Kopaczka et al. (2019)](https://doi.org/10.1109/TIM.2018.2884364) report 46.7% for eight emotions on people left out of training. Human raters reached 42.0%.
 
 The charts are in `docs/results`. `train_all.py` scores all frames, adds EfficientNet-B0 features, and writes `outputs/RESULTS.md`.
 

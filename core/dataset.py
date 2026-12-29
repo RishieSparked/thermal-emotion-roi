@@ -9,6 +9,7 @@ Frames of one clip are nearly identical, so a random split puts almost the same
 picture in both training and test sets. Every split here is by person instead.
 """
 
+import csv
 import re
 from collections import defaultdict
 from pathlib import Path
@@ -87,12 +88,24 @@ def merge_typos(names: Iterable[str]) -> Dict[str, str]:
     return out
 
 
+def read_people(root: Path) -> Dict[str, str]:
+    """
+    People listed in root/people.csv, for datasets whose file names do not say who is
+    in the picture. Two columns: file (such as happy/001.png) and person.
+    """
+    table = Path(root) / "people.csv"
+    if not table.exists():
+        return {}
+    with open(table, newline="", encoding="utf-8-sig") as f:
+        return {row["file"].replace("\\", "/").strip(): row["person"].strip() for row in csv.DictReader(f)}
+
+
 def load_samples(root, max_per_cls: Optional[int] = None) -> List[Sample]:
     """Finds root/<emotion>/*.jpg. Labels always follow config.EMOTIONS."""
     root = Path(root)
     if not root.is_dir():
         raise FileNotFoundError(f"Dataset folder not found: {root}")
-    samples, count = [], defaultdict(int)
+    samples, count, people = [], defaultdict(int), read_people(root)
     for folder in sorted(d for d in root.iterdir() if d.is_dir()):
         emotion = canonical(folder.name)
         if emotion is None:
@@ -100,16 +113,22 @@ def load_samples(root, max_per_cls: Optional[int] = None) -> List[Sample]:
             continue
         files = sorted(p for p in folder.iterdir() if p.suffix.lower() in EXTS)
         for p in files[:max_per_cls]:
-            samples.append(Sample(p, C.EMOTION_IDX[emotion], person_from_filename(p.name)))
+            name = f"{folder.name}/{p.name}"
+            if people and name not in people:
+                raise ValueError(f"{name} is not listed in people.csv")
+            samples.append(Sample(p, C.EMOTION_IDX[emotion], people.get(name) or person_from_filename(p.name)))
             count[emotion] += 1
     if not samples:
         raise ValueError(f"No images found in {root}")
-    same = merge_typos({s.person for s in samples})
-    samples = [s._replace(person=same[s.person]) for s in samples]
+    if not people:
+        same = merge_typos({s.person for s in samples})
+        samples = [s._replace(person=same[s.person]) for s in samples]
     summarise(samples)
     missing = [e for e in C.EMOTIONS if not count[e]]
+    if len(count) < 2:
+        raise ValueError("Need images of at least two emotions.")
     if missing:
-        raise ValueError(f"No images for: {', '.join(missing)}")
+        print(f"[Dataset] No images for: {', '.join(missing)}. These are not trained or scored.")
     return samples
 
 

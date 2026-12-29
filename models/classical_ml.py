@@ -191,8 +191,9 @@ class ClassicalTrainer:
 
 def save_report(name: str, y_true, y_pred) -> dict:
     """Prints the scores and saves a confusion matrix and a .json beside it."""
-    labels = list(range(C.N_EMOTIONS))
-    print(classification_report(y_true, y_pred, labels=labels, target_names=C.EMOTIONS, zero_division=0))
+    labels = sorted(set(int(v) for v in y_true))       # emotions the dataset does not have are not scored
+    names = [C.EMOTIONS[i] for i in labels]
+    print(classification_report(y_true, y_pred, labels=labels, target_names=names, zero_division=0))
     scores = {
         "model": name,
         "split": "by person",
@@ -203,7 +204,7 @@ def save_report(name: str, y_true, y_pred) -> dict:
     (C.OUTPUT_DIR / f"{name}_scores.json").write_text(json.dumps(scores, indent=2))
     plt.figure(figsize=(8, 6))
     sns.heatmap(confusion_matrix(y_true, y_pred, labels=labels), annot=True, fmt="d", cmap="Blues",
-                xticklabels=C.EMOTIONS, yticklabels=C.EMOTIONS)
+                xticklabels=names, yticklabels=names)
     plt.title(f"{name.upper()} on unseen people: {scores['accuracy']:.1%} accuracy")
     plt.ylabel("True emotion")
     plt.xlabel("Predicted emotion")
