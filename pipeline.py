@@ -710,7 +710,7 @@ class HumanMonitorPipeline:
                     cv2.putText(strip, "INTERVENTION REQUIRED", (mosaic.shape[1] - 260, 23),
                                 cv2.FONT_HERSHEY_SIMPLEX, 0.5, (60, 76, 231), 2, cv2.LINE_AA)
             else:
-                cv2.putText(strip, "[NO VISIBLE PATIENT ID FACE DETECTED]", (10, 23),
+                cv2.putText(strip, "[NO FACE FOUND IN THE VISIBLE IMAGE]", (10, 23),
                             cv2.FONT_HERSHEY_SIMPLEX, 0.48, (120, 120, 120), 1, cv2.LINE_AA)
             
             mosaic = np.vstack([mosaic, strip])

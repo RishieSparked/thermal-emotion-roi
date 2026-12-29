@@ -162,7 +162,7 @@ class FatigueScorer:
         )
 
     def reset(self):
-        """Reset all buffers (new patient / new session)."""
+        """Reset all buffers (new person or new session)."""
         self._cog_buf.clear()
         self._phy_buf.clear()
         self._alt_buf.clear()
@@ -277,7 +277,7 @@ class SessionAnalyser:
         W = 58
         print("\n" + "╔" + "═" * W + "╗")
         print(f"║  IR FATIGUE MONITORING — SESSION REPORT{'':<17}║")
-        print(f"║  Patient : {s['patient_id']:<46}║")
+        print(f"║  Person  : {s['patient_id']:<46}║")
         print(f"║  Frames  : {s['total_frames']:<8} Duration: {s['duration_s']:.1f}s{'':<24}║")
         print("╠" + "═" * W + "╣")
         print(f"║  Cognitive fatigue : μ={s['cognitive_mean']:.3f}  peak={s['cognitive_peak']:.3f}{'':<19}║")
@@ -428,7 +428,7 @@ class SessionAnalyser:
 
         fig.suptitle(
             f"IR Human Monitoring — Full Session Report  |  "
-            f"Patient: {self.patient_id}  |  "
+            f"Person: {self.patient_id}  |  "
             f"{datetime.now().strftime('%Y-%m-%d %H:%M')}",
             color="white", fontsize=13, fontweight="bold", y=1.01
         )

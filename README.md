@@ -182,6 +182,8 @@ These use a smaller set: 215 matched pairs, two moments from each of 106 clips, 
 | Emotion network, person's average | 47.4% | 39% to 56% | 45.5% |
 | Always guessing the most common emotion | 21.4% | | |
 
+The numbers are saved in [fusion_scores.json](docs/results/fusion_scores.json) and [emotion_net_small_set_scores.json](docs/results/emotion_net_small_set_scores.json).
+
 Among the versions built from LBP and HOG, the full ensemble is only a little above guessing. Compared person by person it beats thermal only by 8.4 points (95% range 2.3 to 15.1). It is the best of several versions, so the real gain may be smaller. Attention alone does not help.
 
 Why earlier scores looked much better:
