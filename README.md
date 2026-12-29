@@ -2,6 +2,14 @@
 
 **Emotion recognition and fatigue analysis from thermal imaging, computer vision and machine learning.**
 
+[![Tests](https://github.com/RishieSparked/thermal-emotion-roi/actions/workflows/tests.yml/badge.svg)](https://github.com/RishieSparked/thermal-emotion-roi/actions/workflows/tests.yml)
+![Python 3.11](https://img.shields.io/badge/python-3.11-3776AB?logo=python&logoColor=white)
+![PyTorch](https://img.shields.io/badge/PyTorch-EE4C2C?logo=pytorch&logoColor=white)
+![OpenCV](https://img.shields.io/badge/OpenCV-5C3EE8?logo=opencv&logoColor=white)
+[![Licence: MIT](https://img.shields.io/badge/licence-MIT-green)](LICENSE)
+
+[Results](#results) · [Install](#install) · [Run](#run) · [Train](#train) · [Limitations](#limitations) · [Portfolio](https://rishiesparked.github.io)
+
 An end-to-end system that finds a face, measures six regions of it, recognises the emotion and scores fatigue. It works on thermal pictures, ordinary pictures, or both together. Started during a research internship at the Department of Electrical Engineering, NIT Rourkela (May to July 2026), supervised by Prof. Anwesha Sengupta.
 
 - **75.7% accuracy** at telling positive, negative and neutral expressions apart, on people the model has never seen (always giving the most common answer: 60.2%). It compares each clip with other clips of the same person. Telling all seven emotions apart is harder: see [Results](#results)
@@ -12,7 +20,27 @@ An end-to-end system that finds a face, measures six regions of it, recognises t
 
 Emotions: neutral, happy, sad, angry, fear, disgust, surprise. Built with Python, OpenCV, scikit-learn, NumPy and PyTorch.
 
-## The 12 stages
+## How it works
+
+```mermaid
+flowchart LR
+    V[Visible image] --> D[Find the face<br/>YOLOv8]
+    T[Thermal image] --> W[Find the warm<br/>face outline]
+    D --> A[468 landmarks<br/>and alignment]
+    A --> R[Six face regions]
+    W --> R
+    R --> F[Heat, LBP<br/>and HOG features]
+    F --> C[SVM, Random Forest<br/>and CNN]
+    A --> N[Emotion network]
+    C --> E[Emotion]
+    N --> E
+    E --> S[Fatigue scores]
+    F --> S
+    A --> G[Eyes, mouth<br/>and head pose]
+    G --> Z[Drowsiness watch]
+```
+
+### The 12 stages
 
 | | Stage | Where |
 |---|---|---|
@@ -37,7 +65,7 @@ Emotions: neutral, happy, sad, angry, fear, disgust, surprise. Built with Python
 
 Add `--private` to any command:
 
-```
+```bash
 python pipeline.py image thermal.png --private
 python pipeline.py webcam --private
 ```
@@ -58,7 +86,7 @@ The pictures are matched by region, not pixel by pixel. That would need a calibr
 
 `models/emotion_net.py` describes each face with a network trained on a large set of emotion photos ([EmotiEffLib](https://github.com/sb-ai-lab/EmotiEffLib), trained on AffectNet), then learns this dataset's emotions from that. This gives the best results here. Download `enet_b0_8_best_vgaf.onnx` from [its model folder](https://github.com/sb-ai-lab/EmotiEffLib/tree/main/models/affectnet_emotions/onnx), then run:
 
-```
+```bash
 python models/emotion_net.py --weights enet_b0_8_best_vgaf.onnx --visible my_dataset/visible --thermal my_dataset/thermal_sorted
 ```
 
@@ -68,7 +96,7 @@ python models/emotion_net.py --weights enet_b0_8_best_vgaf.onnx --visible my_dat
 
 Use Python 3.11.
 
-```
+```bash
 python -m venv venv
 venv\Scripts\activate          # Windows
 source venv/bin/activate       # macOS and Linux
@@ -79,7 +107,7 @@ MediaPipe is kept below 0.10.30 because later versions removed the Face Mesh int
 
 ## Run
 
-```
+```bash
 python pipeline.py image photo.jpg
 python pipeline.py video clip.mp4
 python pipeline.py webcam
@@ -100,13 +128,13 @@ To run the steps yourself:
 
 1. Sort a flat folder of images into one folder per emotion. The emotion is read from the file name, and `anger` and `sadness` are understood as `angry` and `sad`.
 
-   ```
+   ```bash
    python organize_dataset.py my_dataset/thermal my_dataset/thermal_sorted
    ```
 
 2. Train and score the models.
 
-   ```
+   ```bash
    python models/classical_ml.py --train my_dataset/thermal_sorted
    python models/cnn_models.py --train my_dataset/thermal_sorted --arch ResNet18
    python models/fusion.py --visible my_dataset/visible --thermal my_dataset/thermal_sorted
@@ -252,3 +280,9 @@ The dataset is not included, because it contains images of people's faces.
 | `experiments/` | Deep training of the emotion network |
 | `legacy/` | Earlier standalone scripts, kept for reference |
 | `tests/` | Run with `python -m pytest tests` |
+
+## Author
+
+**Rishit Dutta**, B.Tech student in Computer Science and Engineering, KIIT, Bhubaneswar, India
+
+[Portfolio](https://rishiesparked.github.io) · [LinkedIn](https://www.linkedin.com/in/rishit-dutta-3127a5355) · [Email](mailto:rishitdutta.official@gmail.com)

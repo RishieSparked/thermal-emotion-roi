@@ -1,0 +1,11 @@
+cff-version: 1.2.0
+message: "If you use this code, please cite it as below."
+title: "Human Monitoring System: emotion recognition and fatigue analysis from visible and thermal face images"
+type: software
+license: MIT
+authors:
+  - family-names: Dutta
+    given-names: Rishit
+    email: rishitdutta.official@gmail.com
+    affiliation: "Kalinga Institute of Industrial Technology (KIIT), Bhubaneswar, India"
+repository-code: "https://github.com/RishieSparked/thermal-emotion-roi"
