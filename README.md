@@ -95,17 +95,17 @@ Trained and tested on 215 matched pairs: two moments from each of 106 clips, 24 
 |---|---|---|---|
 | Visible only | 23.3% | 17% to 29% | 17.5% |
 | Thermal only | 20.9% | 16% to 26% | 18.7% |
-| Fusion, no attention | 26.1% | 20% to 33% | 18.9% |
+| Fusion, no attention | 26.0% | 20% to 33% | 18.9% |
 | Fusion + attention, 5 regions | 21.9% | 16% to 28% | 21.9% |
 | Fusion + attention, 6 regions | 19.5% | 15% to 24% | 19.6% |
 | Fusion + attention + SVM + Random Forest | 29.3% | 23% to 36% | 26.6% |
 | Always guessing the most common emotion | 21.4% | | |
 
-**On this dataset, none of the versions recognises emotions of new people reliably.** The best one is a little above guessing, and the ranges overlap too much to say that fusion or attention helps.
+**On this dataset, none of the versions recognises emotions of new people reliably.** The best one, the full ensemble, is a little above guessing. Compared person by person it beats thermal only by 8.4 points (95% range 2.3 to 15.1). It is the best of several versions, so the real gain may be smaller. Attention alone does not help.
 
 Why earlier scores looked much better:
 
-- **Same people on both sides.** With frames split at random, the fusion SVM reaches 60.9% instead of 26.1%. The same features tell the 24 people apart with 95% accuracy, so such a test mostly measures who is in the picture.
+- **Same people on both sides.** With frames split at random, the fusion SVM reaches 60.9% instead of 26.0%. The same features tell the 24 people apart with 95% accuracy, so such a test mostly measures who is in the picture.
 - **The image size gives the emotion away.** The width and height of the thermal files alone predict the emotion with 58.6% accuracy. Every face is now brought to the same sharpness first.
 - **Some visible pictures are empty**, mostly those labelled fear. They are left out.
 
