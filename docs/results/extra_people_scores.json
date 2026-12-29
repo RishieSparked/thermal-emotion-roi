@@ -1,0 +1,16 @@
+{
+  "note": "Extra people from CREMA-D (91 actors) and RAVDESS (19 actors), normal video, used for training only. Tested on the original clips, person's average, seven emotions, ten groupings.",
+  "extra_people": 110,
+  "extra_clips": 1729,
+  "visible": {
+    "without": 0.496,
+    "with_equal_weight": 0.485,
+    "with_every_clip_equal": 0.374,
+    "trained_only_on_the_new_people": 0.256
+  },
+  "visible_and_thermal": {
+    "without": 0.488,
+    "with_equal_weight": 0.465,
+    "with_every_clip_equal": 0.441
+  }
+}

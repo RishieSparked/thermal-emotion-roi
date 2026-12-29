@@ -70,7 +70,14 @@ def emotion_net_lines() -> list:
              "| Version | Whole clips | 95% range | Macro F1 | Single frames |", "|---|---|---|---|---|"]
     lines += [f"| {k} | {v['clips']:.1%} | {v['range_95'][0]:.0%} to {v['range_95'][1]:.0%} | {v['macro_f1']:.1%} "
               f"| {v['single_frames']:.1%} |" for k, v in r["scores"].items()]
-    return lines + [f"| Always guessing the most common emotion | {r['always_guessing_the_most_common']:.1%} | | | |"]
+    lines.append(f"| Always guessing the most common emotion | {r['always_guessing_the_most_common']:.1%} | | | |")
+    b = r.get("broad_feelings")
+    if b:
+        lines += ["", f"Only {', '.join(b['feelings'])}, without surprise, visible + thermal:", "",
+                  "| Version | Whole clips | 95% range | Balanced |", "|---|---|---|---|"]
+        lines += [f"| {k} | {v['clips']:.1%} | {v['range_95'][0]:.0%} to {v['range_95'][1]:.0%} | {v['balanced']:.1%} |" for k, v in b["scores"].items()]
+        lines.append(f"| Always guessing the most common | {b['always_guessing_the_most_common']:.1%} | | {1 / len(b['feelings']):.1%} |")
+    return lines
 
 
 def fusion_lines() -> list:

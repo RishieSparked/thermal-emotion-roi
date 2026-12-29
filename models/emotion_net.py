@@ -17,6 +17,9 @@ Two ways of testing, both on people left out of training:
   person's average   each picture is compared with the average of all of that person's
                      pictures. No labels are used, but the system needs several pictures
                      of the person, showing different emotions, before it can judge one.
+
+It is also scored on three broad feelings (positive, negative, neutral), and on the clips
+it is most sure about.
 """
 
 import argparse
@@ -29,7 +32,7 @@ import cv2
 import joblib
 import numpy as np
 from sklearn.linear_model import LogisticRegression
-from sklearn.metrics import f1_score
+from sklearn.metrics import f1_score, recall_score
 from sklearn.model_selection import StratifiedGroupKFold
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
@@ -40,6 +43,7 @@ from core.pairs import load_pairs
 from models.fusion import person_interval
 
 NET_PATH, HEAD_PATH = C.MODEL_DIR / "emotion_net.onnx", C.MODEL_DIR / "emotion_net.pkl"
+FEELINGS = {"positive": ["happy"], "negative": ["sad", "angry", "fear", "disgust"], "neutral": ["neutral"]}
 MEAN, STD = np.array([0.485, 0.456, 0.406]), np.array([0.229, 0.224, 0.225])
 
 
@@ -145,7 +149,9 @@ def evaluate(features: dict, pairs, emotions, k: int = 5, redraws: int = 10, shu
                 "clips": round(float(np.mean(right)), 4), "lowest": round(min(right), 4), "highest": round(max(right), 4),
                 "range_95": [round(float(v), 4) for v in np.mean(ranges, axis=0)],
                 "macro_f1": round(float(np.mean([f1_score(t, p.argmax(1), average="macro", zero_division=0) for p, t, _ in rows])), 4),
-                "single_frames": round(float(np.mean([(e[view].argmax(1) == y).mean() for e in every])), 4)}
+                "single_frames": round(float(np.mean([(e[view].argmax(1) == y).mean() for e in every])), 4),
+                "surest_half": surest(rows, 0.5), "surest_30_percent": surest(rows, 0.3),
+                "right_in_first_two": round(float(np.mean([(np.argsort(p, 1)[:, -2:] == t[:, None]).any(1).mean() for p, t, _ in rows])), 4)}
     rng, X = np.random.default_rng(0), from_average(features["Visible"], who, clips)
     chance = []
     for n in range(shuffles):
@@ -156,6 +162,39 @@ def evaluate(features: dict, pairs, emotions, k: int = 5, redraws: int = 10, shu
     return {"split": "by person", "frames": len(y), "clips": len(t), "people": len(set(who)), "emotions": list(emotions),
             "groupings": redraws, "always_guessing_the_most_common": round(float(np.bincount(t).max() / len(t)), 4),
             "scores": scores, "shuffled_emotions": round(float(np.mean(chance)), 4)}
+
+
+def evaluate_feelings(features: dict, pairs, emotions, k: int = 5, redraws: int = 10) -> dict:
+    """The same test with three broad feelings. Surprise is left out: it can be good or bad."""
+    names = [f for f in FEELINGS if any(e in emotions for e in FEELINGS[f])]
+    group = {emotions.index(e): i for i, f in enumerate(names) for e in FEELINGS[f] if e in emotions}
+    keep = np.array([p.label in group for p in pairs])
+    y = np.array([group[p.label] for p in pairs if p.label in group])
+    everyone, every_clip = (np.array([getattr(p, a) for p in pairs]) for a in ("person", "clip"))
+    who, clips = everyone[keep], every_clip[keep]
+    out = {}
+    for way in ("no comparison", "person's average"):
+        # The average includes the surprise clips: in use, nobody could tell the system which those are
+        ready = [(X if way == "no comparison" else from_average(X, everyone, every_clip))[keep] for X in features.values()]
+        rows = []
+        for seed in range(redraws):
+            folds = list(folds_by_clip(y, who, clips, k, seed))
+            rows.append(per_clip(np.mean([predict(X, y, clips, folds) for X in ready], axis=0), y, who, clips))
+        right = [float((p.argmax(1) == t).mean()) for p, t, _ in rows]
+        out[way] = {"clips": round(float(np.mean(right)), 4), "lowest": round(min(right), 4), "highest": round(max(right), 4),
+                    "range_95": [round(float(v), 4) for v in np.mean([person_interval(p.argmax(1) == t, w) for p, t, w in rows], axis=0)],
+                    "balanced": round(float(np.mean([recall_score(t, p.argmax(1), average="macro", zero_division=0) for p, t, _ in rows])), 4)}
+    t = rows[0][1]
+    return {"feelings": names, "clips": len(t), "always_guessing_the_most_common": round(float(np.bincount(t).max() / len(t)), 4), "scores": out}
+
+
+def surest(rows, share: float) -> float:
+    """How often it is right on the share of clips it is most sure about."""
+    out = []
+    for p, t, _ in rows:
+        sure = p.max(1)
+        out.append(float((p.argmax(1) == t)[sure >= np.quantile(sure, 1 - share)].mean()))
+    return round(float(np.mean(out)), 4)
 
 
 class LiveEmotion:
@@ -191,12 +230,15 @@ if __name__ == "__main__":
     pairs, emotions = load_pairs(args.visible, args.thermal)
     features = describe(pairs, EmotionNet(args.weights))
     results = evaluate(features, pairs, emotions)
+    results["broad_feelings"] = evaluate_feelings(features, pairs, emotions)
     (C.OUTPUT_DIR / "emotion_net_scores.json").write_text(json.dumps(results, indent=2), encoding="utf-8")
     for name, s in results["scores"].items():
         low, high = s["range_95"]
         print(f"  {name:<36} clips {s['clips']:.1%}  (95% range {low:.0%} to {high:.0%})  macro F1 {s['macro_f1']:.1%}"
               f"  single frames {s['single_frames']:.1%}")
     print(f"  {'Emotions shuffled within each person':<36} clips {results['shuffled_emotions']:.1%}")
+    for way, s in results["broad_feelings"]["scores"].items():
+        print(f"  {'Positive, negative or neutral, ' + way:<48} clips {s['clips']:.1%}  balanced {s['balanced']:.1%}")
     # The app's model learns from everyone. The scores above never come from it.
     LiveEmotion.save(args.weights, features["Visible"], np.array([p.label for p in pairs]),
                      np.array([p.clip for p in pairs]), emotions)

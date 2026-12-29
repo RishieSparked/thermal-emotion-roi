@@ -149,6 +149,22 @@ The emotion network, tested on **all seven emotions**: 121 clips, 2,417 matched 
 
 The score does not come from quirks of the visible photos. Image size, brightness, colour and the edge of the picture score between 11% and 25%, and shuffling the emotions within each person gives 14.8%. Thermal adds nothing clear to the visible picture here.
 
+### Positive, negative or neutral
+
+An easier task for the same model: happy is positive; sad, angry, fear and disgust are negative. Surprise is left out, because it can be good or bad. 108 clips, visible and thermal together, people left out of training, average over ten groupings.
+
+| Version | Whole clips | 95% range | Balanced |
+|---|---|---|---|
+| No comparison | 63.9% | 53% to 73% | 57.4% |
+| **Person's average** | **75.7%** | 69% to 82% | 63.9% |
+| Always answering "negative" | 60.2% | | 33.3% |
+
+Most clips are negative, so always answering "negative" already scores 60.2%. "Balanced" counts each of the three equally.
+
+### When the model is sure
+
+On seven emotions, the model is right on 62.6% of the half of the clips it is most sure about, and on 75.7% of the surest 30%. The right emotion is among its first two answers for 69.6% of clips. These are for the visible and thermal version with the person's average.
+
 ### LBP and HOG versions
 
 These use a smaller set: 215 matched pairs, two moments from each of 106 clips, 24 people, six emotions. That set had angry thermal pictures of only one person, so angry was left out.
@@ -184,6 +200,10 @@ Why earlier scores looked much better:
 | Average of both | 52.6%, 48.8% | 52.1%, 50.4% |
 
 On the small set, averaging both seemed to add 5 points. On the full set the gain disappeared, so the simpler network is used. A ResNet18 trained from scratch on the visible pictures of the small set reaches 26.5%. With 24 people there is too little to learn faces from zero.
+
+### More people from normal videos
+
+110 more people were added to the training from two open sets, [CREMA-D](https://github.com/CheyneyComputerScience/CREMA-D) (91 actors) and [RAVDESS](https://zenodo.org/records/1188976) (19 of 24 actors): 1,729 clips. It did not help. On the same test clips the score went from 48.8% to 46.5%, so they are not used. These are actors speaking to a camera, while this dataset shows quiet reactions. People recorded in a similar way would be a better test.
 
 Also tried, without a clear gain: features from a network trained on general photos (EfficientNet-Lite0), and comparing the LBP and HOG features with each person's own neutral picture.
 
