@@ -187,6 +187,7 @@ Among the versions built from LBP and HOG, the full ensemble is only a little ab
 Why earlier scores looked much better:
 
 - **Same people on both sides.** With frames split at random, the fusion SVM reaches 60.9% instead of 26.0%. The same features tell the 24 people apart with 95% accuracy, so such a test mostly measures who is in the picture.
+- **The best model shows the same effect.** On seven emotions, the emotion network gets 41.4% of single frames right for new people. With frames of the same clips mixed into training and testing it gets 95.7%, and tested on its own training data 97.9%. These two numbers only show that it remembers the pictures. They are not its accuracy.
 - **The image size gives the emotion away.** The width and height of the thermal files alone predict the emotion with 58.6% accuracy. Every face is now brought to the same sharpness first.
 - **Some visible pictures are empty**, mostly those labelled fear. They are left out.
 
