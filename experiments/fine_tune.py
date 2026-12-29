@@ -12,11 +12,13 @@ import argparse
 import sys,warnings,json,time; warnings.filterwarnings('ignore'); sys.path.insert(0,str(__import__('pathlib').Path(__file__).resolve().parent.parent))
 import numpy as np,cv2,onnx,torch,torch.nn as nn,torch.nn.functional as FN,onnxruntime as ort,torchvision
 from onnx.utils import Extractor; from onnx2torch import convert
-from core.pairs import load_pairs; from core.preprocess import FacePreprocessor; from core.dataset import folds_by_person; from models.fusion import score; from models.emotion_net import classifier, describe, EmotionNet, from_average
-from sklearn.model_selection import StratifiedGroupKFold
+from core.pairs import load_pairs; from core.preprocess import FacePreprocessor; from models.emotion_net import describe, EmotionNet, fit, folds_by_clip, from_average, per_clip
 parser=argparse.ArgumentParser(); [parser.add_argument(f'--{x}',required=True) for x in('weights','visible','thermal')]
-parser.add_argument('--grouping',type=int,help='another way to group the people'); parser.add_argument('--epochs',type=int,default=12); args=parser.parse_args()
-P,E=load_pairs(args.visible,args.thermal); y=np.array([p.label for p in P]); who=np.array([p.person for p in P]); clip=np.array([p.clip for p in P]); n=len(y); K=len(E)
+parser.add_argument('--grouping',type=int,default=0,help='which way to group the people'); parser.add_argument('--epochs',type=int,default=12); args=parser.parse_args()
+ALL,E=load_pairs(args.visible,args.thermal); found={}
+for p in ALL: found.setdefault(p.clip,[]).append(p)
+P=[v[i] for v in found.values() for i in np.unique(np.linspace(0,len(v)-1,8).round().astype(int))]     # eight moments of each clip
+y=np.array([p.label for p in P]); who=np.array([p.person for p in P]); clip=np.array([p.clip for p in P]); n=len(y); K=len(E)
 m=onnx.shape_inference.infer_shapes(onnx.load(args.weights)); ex=Extractor(m); inp=m.graph.input[0].name; CUT='input.307'
 front=ort.InferenceSession(ex.extract_model([inp],[CUT]).SerializeToString(),providers=['CPUExecutionProvider'])
 tail_onnx=ex.extract_model([CUT],['onnx::Flatten_951'])
@@ -32,7 +34,7 @@ def aug(i,r):
     return np.clip(i*r.uniform(.75,1.25)+r.uniform(-20,20),0,255)
 def F(imgs): 
     x=np.stack([((i[:,:,::-1]/255.-mu)/sd).transpose(2,0,1) for i in imgs]).astype('f'); return np.concatenate([front.run(None,{inp:x[j:j+16]})[0] for j in range(0,len(x),16)])
-A=8; r=np.random.default_rng(0); t0=time.time(); feats={}
+A=0; r=np.random.default_rng(0); t0=time.time(); feats={}
 for k,I in(('v',vis),('t',th)): feats[k]=[torch.from_numpy(F(I))]+[torch.from_numpy(F([aug(i.astype('f'),r) for i in I])) for _ in range(A)]
 tt=tail().eval(); x=feats['v'][0][:4]
 with torch.no_grad(): e=tt(x).flatten(1).numpy()
@@ -48,13 +50,14 @@ def finetune(k,a,b,rel,seed):
     ps=[q for q in net.parameters() if q.requires_grad]; opt=torch.optim.AdamW([{'params':ps,'lr':3e-4},{'params':head.parameters(),'lr':1e-3}],weight_decay=.05); pe=np.unique(who[a]); steps=args.epochs*int(np.ceil(len(pe)/5)); sch=torch.optim.lr_scheduler.CosineAnnealingLR(opt,steps)
     for ep in range(args.epochs):
         for g in np.array_split(rg.permutation(pe),int(np.ceil(len(pe)/5))):
-            i=torch.tensor(np.where(np.isin(who,g))[0]); j=rg.integers(0,A+1,len(i)); x=torch.stack([X[q][s] for q,s in zip(j,i)])
+            i=torch.tensor(np.concatenate([rg.choice(np.where(clip==c)[0],2) for c in np.unique(clip[np.isin(who,g)])])); j=rg.integers(0,A+1,len(i)); x=torch.stack([X[q][s] for q,s in zip(j,i)])
             opt.zero_grad(); FN.cross_entropy(f(x,W[i]),Y[i],weight=cw,label_smoothing=.1).backward(); nn.utils.clip_grad_norm_(ps,1.); opt.step(); sch.step()
     head.eval()
     with torch.no_grad(): return torch.softmax(f(X[0][b],W[b]),1).numpy()
-folds=list(folds_by_person(P,5) if args.grouping is None else StratifiedGroupKFold(5,shuffle=True,random_state=args.grouping).split(y,y,who))
-plain=[from_average(X,who) for X in describe(P,EmotionNet(args.weights)).values()]; fr,de=np.zeros((n,K)),np.zeros((n,K))
-for a,b in folds:
-    fr[b]=sum(classifier().fit(X[a],y[a]).predict_proba(X[b]) for X in plain)/2
-    de[b]=sum(finetune(k,a,b,1,s) for k in'vt' for s in(0,1))/4; print(f'round done after {time.time()-t0:.0f} s',flush=True)
-for name,v in(('emotion_net.py',fr),('fine-tuned',de),('average of both',(fr+de)/2)): print(f'{name:18}',score(y,v,who,clip))
+Y,W2,C2=(np.array([getattr(p,q) for p in ALL]) for q in('label','person','clip')); plain=[from_average(X,W2,C2) for X in describe(ALL,EmotionNet(args.weights)).values()]
+fr,de=np.zeros((len(ALL),K)),np.zeros((n,K))
+for a,b in folds_by_clip(Y,W2,C2,5,args.grouping):
+    fr[b]=sum(fit(X[a],Y[a],C2[a]).predict_proba(X[b]) for X in plain)/2; ia,ib=(np.where(np.isin(who,W2[q]))[0] for q in(a,b))
+    de[ib]=sum(finetune(k,ia,ib,1,s) for k in'vt' for s in(0,1))/4; print(f'round done after {time.time()-t0:.0f} s',flush=True)
+fr,cy,cw=per_clip(fr,Y,W2,C2); de,_,_=per_clip(de,y,who,clip)
+for name,v in(('emotion_net.py',fr),('fine-tuned',de),('average of both',(fr+de)/2)): print(f'{name:18} {(v.argmax(1)==cy).mean():.1%} of clips')

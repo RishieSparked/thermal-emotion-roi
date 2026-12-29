@@ -129,7 +129,29 @@ The person is read from the file name (`core/dataset.py`). For a dataset with ot
 
 ## Results
 
-Trained and tested on 215 matched pairs: two moments from each of 106 clips, 24 people, six emotions. Every score is on people left out of training.
+### Best model
+
+The emotion network, tested on **all seven emotions**: 121 clips, 2,417 matched frames, 24 people. Every score is on people left out of training, averaged over ten ways of grouping them.
+
+| Version | Whole clips | 95% range | Macro F1 | Single frames |
+|---|---|---|---|---|
+| Visible, no comparison | 37.5% | 29% to 46% | 31.7% | 33.5% |
+| Thermal, no comparison | 25.5% | 19% to 32% | 25.8% | 23.5% |
+| Visible + thermal, no comparison | 37.3% | 29% to 45% | 32.3% | 34.0% |
+| Visible, person's average | 49.6% | 41% to 58% | 45.0% | 40.7% |
+| Thermal, person's average | 31.1% | 24% to 39% | 32.1% | 27.4% |
+| **Visible + thermal, person's average** | **48.8%** | 41% to 56% | 46.5% | 41.4% |
+| Always guessing the most common emotion | 19.0% | | | |
+
+**It gets about half of the clips right, out of seven emotions, for people it has never seen.** That is about two and a half times as good as guessing, and not yet good enough for real use. Happy is recognised best and surprise worst. Without angry, on the other six emotions, the average is 52.3%.
+
+"Person's average" compares each clip with the average of all of that person's clips. It uses no labels, but the system must first see several clips of the person showing different emotions. For a stranger, use the "no comparison" scores.
+
+The score does not come from quirks of the visible photos. Image size, brightness, colour and the edge of the picture score between 11% and 25%, and shuffling the emotions within each person gives 14.8%. Thermal adds nothing clear to the visible picture here.
+
+### LBP and HOG versions
+
+These use a smaller set: 215 matched pairs, two moments from each of 106 clips, 24 people, six emotions. That set had angry thermal pictures of only one person, so angry was left out.
 
 | Version | Accuracy | 95% range | Macro F1 |
 |---|---|---|---|
@@ -139,15 +161,9 @@ Trained and tested on 215 matched pairs: two moments from each of 106 clips, 24 
 | Fusion + attention, 5 regions | 21.9% | 16% to 28% | 21.9% |
 | Fusion + attention, 6 regions | 19.5% | 15% to 24% | 19.6% |
 | Fusion + attention + SVM + Random Forest | 29.3% | 23% to 36% | 26.6% |
-| **Emotion network, visible + thermal, one picture** | **38.1%** | 31% to 46% | 35.1% |
-| **Emotion network, visible + thermal, person's average** | **47.4%** | 39% to 56% | 45.5% |
+| Emotion network, single pictures | 38.1% | 31% to 46% | 35.1% |
+| Emotion network, person's average | 47.4% | 39% to 56% | 45.5% |
 | Always guessing the most common emotion | 21.4% | | |
-
-**The best versions are right about half the time, among six emotions, on people it has never seen.** That is more than twice as good as guessing, and not yet good enough for real use.
-
-"Person's average" compares each picture with the average of all of that person's pictures. It uses no labels, but the system must first see several pictures of the person showing different emotions. For a single picture of a stranger, use the "one picture" score. With the people grouped in ten other ways, the two scores average 33.6% and 46.6%.
-
-The gain is not a quirk of the photos. Image size, colour, brightness and the picture outside the face all score 21% or less, and shuffling the emotions within each person gives 17.8%. Most of the gain comes from the visible picture: alone it reaches 47.4% too, and thermal alone 33.0%.
 
 Among the versions built from LBP and HOG, the full ensemble is only a little above guessing. Compared person by person it beats thermal only by 8.4 points (95% range 2.3 to 15.1). It is the best of several versions, so the real gain may be smaller. Attention alone does not help.
 
@@ -159,17 +175,15 @@ Why earlier scores looked much better:
 
 ### Deep training
 
-`experiments/fine_tune.py` trains the deepest layers of the emotion network on this dataset. All scores use the person's average, visible and thermal together:
+`experiments/fine_tune.py` trains the deepest layers of the emotion network on this dataset. It did not give a reliable gain. Scores with the person's average, visible and thermal together, for two ways of grouping the people:
 
-| Version | First grouping | New grouping |
+| Version | Small set, single pictures | Full set, whole clips |
 |---|---|---|
-| Emotion network as it is | 47.4% | 43.7% |
-| Deep-trained | 43.3% | 44.7% |
-| **Average of both** | **52.6%** | **48.8%** |
+| Emotion network as it is | 47.4%, 43.7% | 54.5%, 48.8% |
+| Deep-trained | 43.3%, 44.7% | 41.3%, 45.5% |
+| Average of both | 52.6%, 48.8% | 52.1%, 50.4% |
 
-Averaging the two was tried after seeing the first scores, so it was tested again with the people grouped in a new way. Both times it added about 5 points. Expect about 50%, not the higher number.
-
-A ResNet18 trained from scratch on the visible pictures reaches 26.5%. With 24 people there is too little to learn faces from zero.
+On the small set, averaging both seemed to add 5 points. On the full set the gain disappeared, so the simpler network is used. A ResNet18 trained from scratch on the visible pictures of the small set reaches 26.5%. With 24 people there is too little to learn faces from zero.
 
 Also tried, without a clear gain: features from a network trained on general photos (EfficientNet-Lite0), and comparing the LBP and HOG features with each person's own neutral picture.
 

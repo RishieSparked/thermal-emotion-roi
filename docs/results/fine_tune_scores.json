@@ -1,19 +1,26 @@
 {
-  "note": "Person's average, visible + thermal, people left out of training. The average of both was tried after the first scores were seen, then confirmed on grouping 7.",
-  "grouping_default": {
-    "emotion_net": 0.4744,
-    "fine_tuned": 0.4326,
-    "average_of_both": 0.5256,
-    "resnet18_from_scratch_visible_one_picture": 0.2651,
-    "fine_tuned_visible_one_picture": 0.3767
+  "note": "Whole clips, seven emotions, visible + thermal, person's average, people left out of training.",
+  "grouping_0": {
+    "emotion_net": 0.5455,
+    "fine_tuned": 0.4132,
+    "average_of_both": 0.5207
   },
   "grouping_7": {
-    "emotion_net": 0.4372,
-    "fine_tuned": 0.4465,
-    "average_of_both": 0.4884,
-    "average_of_both_range_95": [
-      0.4057,
-      0.5721
-    ]
+    "emotion_net": 0.4876,
+    "fine_tuned": 0.4545,
+    "average_of_both": 0.5041
+  },
+  "earlier_with_two_frames_per_clip_and_six_emotions": {
+    "grouping_default": {
+      "emotion_net": 0.4744,
+      "fine_tuned": 0.4326,
+      "average_of_both": 0.5256,
+      "resnet18_from_scratch_visible": 0.2651
+    },
+    "grouping_7": {
+      "emotion_net": 0.4372,
+      "fine_tuned": 0.4465,
+      "average_of_both": 0.4884
+    }
   }
 }

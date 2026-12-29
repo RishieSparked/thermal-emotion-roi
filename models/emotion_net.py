@@ -8,9 +8,12 @@ Describes each face with a network that was trained on a large set of emotion ph
     python models/emotion_net.py --weights enet_b0_8_best_vgaf.onnx \
         --visible my_dataset/visual --thermal my_dataset/thermal_sorted
 
+All frames are used, and every clip counts the same however many frames it has. The main
+score is for whole clips: the answers for a clip's frames are averaged.
+
 Two ways of testing, both on people left out of training:
 
-  one picture        the model sees a single moment of a person it has never met
+  no comparison      the model sees one clip, or one picture, of a person it has never met
   person's average   each picture is compared with the average of all of that person's
                      pictures. No labels are used, but the system needs several pictures
                      of the person, showing different emotions, before it can judge one.
@@ -26,15 +29,15 @@ import cv2
 import joblib
 import numpy as np
 from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import f1_score
 from sklearn.model_selection import StratifiedGroupKFold
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 import config as C
-from core.dataset import folds_by_person
 from core.pairs import load_pairs
-from models.fusion import score
+from models.fusion import person_interval
 
 NET_PATH, HEAD_PATH = C.MODEL_DIR / "emotion_net.onnx", C.MODEL_DIR / "emotion_net.pkl"
 MEAN, STD = np.array([0.485, 0.456, 0.406]), np.array([0.229, 0.224, 0.225])
@@ -70,23 +73,44 @@ def describe(pairs, net) -> dict:
     return {k: np.array(v) for k, v in out.items()}
 
 
-def from_average(X: np.ndarray, who: np.ndarray) -> np.ndarray:
-    """Each picture minus the average of that person's pictures."""
+def from_average(X: np.ndarray, who: np.ndarray, clips: np.ndarray) -> np.ndarray:
+    """Each picture minus the average of that person's clips."""
     out = np.empty_like(X)
     for name in np.unique(who):
-        out[who == name] = X[who == name] - X[who == name].mean(0)
+        mine = who == name
+        out[mine] = X[mine] - np.mean([X[clips == c].mean(0) for c in np.unique(clips[mine])], axis=0)
     return out
 
 
-def classifier():
-    return make_pipeline(StandardScaler(), LogisticRegression(C=0.01, class_weight="balanced", max_iter=3000))
+def fit(X, y, clips):
+    """Every clip counts the same, and so does every emotion."""
+    _, first, index, frames = np.unique(clips, return_index=True, return_inverse=True, return_counts=True)
+    weight = 1 / frames[index]
+    weight /= np.bincount(y[first], minlength=y.max() + 1)[y]
+    weight *= 2 * len(first) / weight.sum()          # as if each clip had two pictures
+    return make_pipeline(StandardScaler(), LogisticRegression(C=0.01, max_iter=3000)).fit(
+        X, y, logisticregression__sample_weight=weight)
 
 
-def predict(X, y, folds) -> np.ndarray:
+def predict(X, y, clips, folds) -> np.ndarray:
     proba = np.zeros((len(y), y.max() + 1))
     for train, test in folds:
-        proba[test] = classifier().fit(X[train], y[train]).predict_proba(X[test])
+        proba[test] = fit(X[train], y[train], clips[train]).predict_proba(X[test])
     return proba
+
+
+def per_clip(proba, y, who, clips):
+    """One row per clip, with its frames' answers averaged."""
+    names, first = np.unique(clips, return_index=True)
+    return np.stack([proba[clips == c].mean(0) for c in names]), y[first], who[first]
+
+
+def folds_by_clip(y, who, clips, k, seed):
+    """Groups of people, balanced by clip."""
+    _, first = np.unique(clips, return_index=True)
+    for _, test in StratifiedGroupKFold(k, shuffle=True, random_state=seed).split(first, y[first], who[first]):
+        mine = np.isin(who, who[first][test])
+        yield np.where(~mine)[0], np.where(mine)[0]
 
 
 def shuffled(y, who, clips, rng) -> np.ndarray:
@@ -99,33 +123,39 @@ def shuffled(y, who, clips, rng) -> np.ndarray:
     return out
 
 
-def evaluate(features: dict, pairs, emotions, k: int = 5, redraws: int = 10, shuffles: int = 100) -> dict:
+def evaluate(features: dict, pairs, emotions, k: int = 5, redraws: int = 10, shuffles: int = 20) -> dict:
     y = np.array([p.label for p in pairs])
     who = np.array([p.person for p in pairs])
     clips = np.array([p.clip for p in pairs])
-    folds = list(folds_by_person(pairs, k))
-    others = [list(StratifiedGroupKFold(k, shuffle=True, random_state=s).split(y, y, who)) for s in range(redraws)]
+    groupings = [list(folds_by_clip(y, who, clips, k, seed)) for seed in range(redraws)]
     scores = {}
-    for way, change in (("one picture", lambda X: X), ("person's average", lambda X: from_average(X, who))):
+    for way, change in (("no comparison", lambda X: X), ("person's average", lambda X: from_average(X, who, clips))):
         ready = {view: change(X) for view, X in features.items()}
 
-        def answers(f):
-            each = {view: predict(X, y, f) for view, X in ready.items()}
+        def answers(folds):
+            each = {view: predict(X, y, clips, folds) for view, X in ready.items()}
             each["Visible + thermal"] = np.mean(list(each.values()), axis=0)
             return each
-        first, rest = answers(folds), [answers(f) for f in others]
-        for view, proba in first.items():
-            s = score(y, proba, who, clips)
-            s["other_groupings"] = round(float(np.mean([(r[view].argmax(1) == y).mean() for r in rest])), 4)
-            scores[f"{view}, {way}"] = s
-    rng, X = np.random.default_rng(0), from_average(features["Visible"], who)
+        every = [answers(folds) for folds in groupings]
+        for view in every[0]:
+            rows = [per_clip(e[view], y, who, clips) for e in every]
+            right = [float((p.argmax(1) == t).mean()) for p, t, _ in rows]
+            ranges = [person_interval(p.argmax(1) == t, w) for p, t, w in rows]
+            scores[f"{view}, {way}"] = {
+                "clips": round(float(np.mean(right)), 4), "lowest": round(min(right), 4), "highest": round(max(right), 4),
+                "range_95": [round(float(v), 4) for v in np.mean(ranges, axis=0)],
+                "macro_f1": round(float(np.mean([f1_score(t, p.argmax(1), average="macro", zero_division=0) for p, t, _ in rows])), 4),
+                "single_frames": round(float(np.mean([(e[view].argmax(1) == y).mean() for e in every])), 4)}
+    rng, X = np.random.default_rng(0), from_average(features["Visible"], who, clips)
     chance = []
-    for _ in range(shuffles):
+    for n in range(shuffles):
         fake = shuffled(y, who, clips, rng)
-        chance.append(float((predict(X, fake, folds).argmax(1) == fake).mean()))
-    return {"split": "by person", "images": len(y), "people": len(set(who)), "emotions": list(emotions),
-            "always_guessing_the_most_common": round(float(np.bincount(y).max() / len(y)), 4), "scores": scores,
-            "shuffled_emotions": {"mean": round(float(np.mean(chance)), 4), "highest": round(max(chance), 4)}}
+        p, t, _ = per_clip(predict(X, fake, clips, groupings[n % redraws]), fake, who, clips)
+        chance.append(float((p.argmax(1) == t).mean()))
+    _, t, _ = per_clip(np.zeros((len(y), 1)), y, who, clips)
+    return {"split": "by person", "frames": len(y), "clips": len(t), "people": len(set(who)), "emotions": list(emotions),
+            "groupings": redraws, "always_guessing_the_most_common": round(float(np.bincount(t).max() / len(t)), 4),
+            "scores": scores, "shuffled_emotions": round(float(np.mean(chance)), 4)}
 
 
 class LiveEmotion:
@@ -140,11 +170,11 @@ class LiveEmotion:
         return NET_PATH.exists() and HEAD_PATH.exists()
 
     @staticmethod
-    def save(weights: Path, X: np.ndarray, y: np.ndarray, emotions) -> None:
+    def save(weights: Path, X: np.ndarray, y: np.ndarray, clips: np.ndarray, emotions) -> None:
         C.MODEL_DIR.mkdir(parents=True, exist_ok=True)
         if Path(weights).resolve() != NET_PATH.resolve():
             shutil.copy2(weights, NET_PATH)
-        joblib.dump((list(emotions), classifier().fit(X, y)), HEAD_PATH)
+        joblib.dump((list(emotions), fit(X, y, clips)), HEAD_PATH)
 
     def predict_proba(self, crop: np.ndarray) -> dict:
         out = {e: 0.0 for e in C.EMOTIONS}
@@ -164,9 +194,10 @@ if __name__ == "__main__":
     (C.OUTPUT_DIR / "emotion_net_scores.json").write_text(json.dumps(results, indent=2), encoding="utf-8")
     for name, s in results["scores"].items():
         low, high = s["range_95"]
-        print(f"  {name:<40} {s['accuracy']:.1%}  (95% range {low:.0%} to {high:.0%})  macro F1 {s['macro_f1']:.1%}"
-              f"  other groupings {s['other_groupings']:.1%}")
-    print(f"  {'Emotions shuffled within each person':<40} {results['shuffled_emotions']['mean']:.1%}")
+        print(f"  {name:<36} clips {s['clips']:.1%}  (95% range {low:.0%} to {high:.0%})  macro F1 {s['macro_f1']:.1%}"
+              f"  single frames {s['single_frames']:.1%}")
+    print(f"  {'Emotions shuffled within each person':<36} clips {results['shuffled_emotions']:.1%}")
     # The app's model learns from everyone. The scores above never come from it.
-    LiveEmotion.save(args.weights, features["Visible"], np.array([p.label for p in pairs]), emotions)
+    LiveEmotion.save(args.weights, features["Visible"], np.array([p.label for p in pairs]),
+                     np.array([p.clip for p in pairs]), emotions)
     print(f"  Saved for the live app in {C.MODEL_DIR}")

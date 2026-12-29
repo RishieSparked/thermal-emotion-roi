@@ -64,11 +64,13 @@ def find_emotion_net():
 
 def emotion_net_lines() -> list:
     r = json.loads((C.OUTPUT_DIR / "emotion_net_scores.json").read_text(encoding="utf-8"))
-    lines = ["", "## Emotion network", "", "Tested on people left out of training. \"Person's average\" compares each "
-             "picture with the average of that person's pictures, so it needs several of them.", "",
-             "| Version | Accuracy | 95% range | Macro F1 | Other groupings |", "|---|---|---|---|---|"]
-    return lines + [f"| {k} | {v['accuracy']:.1%} | {v['range_95'][0]:.0%} to {v['range_95'][1]:.0%} | {v['macro_f1']:.1%} "
-                    f"| {v['other_groupings']:.1%} |" for k, v in r["scores"].items()]
+    lines = ["", "## Emotion network", "", f"{r['clips']} clips of {r['people']} people, {len(r['emotions'])} emotions, tested on "
+             f"people left out of training. Averages over {r['groupings']} ways of grouping the people. \"Person's average\" "
+             "compares each clip with the average of that person's clips, so it needs several of them.", "",
+             "| Version | Whole clips | 95% range | Macro F1 | Single frames |", "|---|---|---|---|---|"]
+    lines += [f"| {k} | {v['clips']:.1%} | {v['range_95'][0]:.0%} to {v['range_95'][1]:.0%} | {v['macro_f1']:.1%} "
+              f"| {v['single_frames']:.1%} |" for k, v in r["scores"].items()]
+    return lines + [f"| Always guessing the most common emotion | {r['always_guessing_the_most_common']:.1%} | | | |"]
 
 
 def fusion_lines() -> list:
