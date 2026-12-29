@@ -13,6 +13,9 @@ from pathlib import Path
 from typing import Dict, List, NamedTuple, Tuple
 
 import config as C
+import cv2
+import numpy as np
+
 from core.dataset import EXTS, emotion_from_filename, merge_typos, person_from_filename
 
 
@@ -29,6 +32,12 @@ def moment(path: Path) -> str:
     return path.stem.rstrip(".").split("_", 1)[-1].lower()
 
 
+def shows_something(path: Path) -> bool:
+    """False for a visible picture that is black, blank or almost empty."""
+    img = cv2.imread(str(path), cv2.IMREAD_GRAYSCALE)
+    return img is not None and float(img.std()) > 25 and float(np.mean(img < 8)) < 0.6
+
+
 def _images(root: Path) -> Dict[str, Path]:
     root = Path(root)
     if not root.is_dir():
@@ -36,16 +45,19 @@ def _images(root: Path) -> Dict[str, Path]:
     return {moment(p): p for p in sorted(root.rglob("*")) if p.suffix.lower() in EXTS}
 
 
-def load_pairs(visible_dir, thermal_dir, min_people: int = C.MIN_PEOPLE) -> Tuple[List[Pair], List[str]]:
+def load_pairs(visible_dir, thermal_dir, min_people: int = C.MIN_PEOPLE, skip_empty: bool = True) -> Tuple[List[Pair], List[str]]:
     """
     All pairs, and the emotions they cover. An emotion with too few people is left
     out: a model can only be tested on it with people it has already seen.
     """
     visible, thermal = _images(visible_dir), _images(thermal_dir)
-    found, people = [], defaultdict(set)
+    found, people, empty = [], defaultdict(set), 0
     for key in sorted(visible.keys() & thermal.keys()):
         emotion = emotion_from_filename(visible[key].name)
         if emotion is None:
+            continue
+        if skip_empty and not shows_something(visible[key]):
+            empty += 1
             continue
         found.append((key, emotion, person_from_filename(visible[key].name)))
     same = merge_typos({f[2] for f in found})
@@ -53,7 +65,8 @@ def load_pairs(visible_dir, thermal_dir, min_people: int = C.MIN_PEOPLE) -> Tupl
     for _, emotion, person in found:
         people[emotion].add(person)
 
-    print(f"\n[Pairs] {len(visible)} visible, {len(thermal)} thermal, {len(found)} matched")
+    print(f"\n[Pairs] {len(visible)} visible, {len(thermal)} thermal, {len(found)} matched"
+          f"{f', {empty} left out because the visible picture is empty' if empty else ''}")
     for e in C.EMOTIONS:
         n = len(people[e])
         count = sum(f[1] == e for f in found)

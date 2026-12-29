@@ -1,0 +1,144 @@
+{
+  "split": "by person",
+  "images": 215,
+  "people": 24,
+  "clips": 106,
+  "emotions": [
+    "neutral",
+    "happy",
+    "sad",
+    "fear",
+    "disgust",
+    "surprise"
+  ],
+  "always_guessing_the_most_common": 0.214,
+  "scores": {
+    "Visible only": {
+      "accuracy": 0.2326,
+      "range_95": [
+        0.1737,
+        0.2905
+      ],
+      "macro_f1": 0.1755,
+      "clip_accuracy": 0.2642
+    },
+    "Thermal only": {
+      "accuracy": 0.2093,
+      "range_95": [
+        0.1561,
+        0.2627
+      ],
+      "macro_f1": 0.1871,
+      "clip_accuracy": 0.1792
+    },
+    "Fusion, no attention": {
+      "accuracy": 0.2605,
+      "range_95": [
+        0.2,
+        0.3282
+      ],
+      "macro_f1": 0.1892,
+      "clip_accuracy": 0.2642
+    },
+    "Fusion + attention, 5 regions": {
+      "accuracy": 0.2186,
+      "range_95": [
+        0.1637,
+        0.28
+      ],
+      "macro_f1": 0.2195,
+      "clip_accuracy": 0.2547
+    },
+    "Fusion + attention, 6 regions": {
+      "accuracy": 0.1953,
+      "range_95": [
+        0.1502,
+        0.2386
+      ],
+      "macro_f1": 0.1962,
+      "clip_accuracy": 0.1698
+    },
+    "Fusion + attention + SVM + RF": {
+      "accuracy": 0.293,
+      "range_95": [
+        0.2293,
+        0.3636
+      ],
+      "macro_f1": 0.2663,
+      "clip_accuracy": 0.3019
+    }
+  },
+  "confusion": [
+    [
+      7,
+      8,
+      10,
+      6,
+      2,
+      7
+    ],
+    [
+      14,
+      11,
+      8,
+      2,
+      5,
+      6
+    ],
+    [
+      14,
+      9,
+      7,
+      8,
+      2,
+      4
+    ],
+    [
+      2,
+      7,
+      6,
+      7,
+      4,
+      8
+    ],
+    [
+      4,
+      5,
+      6,
+      1,
+      5,
+      4
+    ],
+    [
+      5,
+      4,
+      4,
+      4,
+      4,
+      5
+    ]
+  ],
+  "attention": {
+    "visible": {
+      "forehead": 0.0693,
+      "nasal_tip": 0.0737,
+      "left_cheek": 0.0727,
+      "right_cheek": 0.1166,
+      "periorbital": 0.0638,
+      "perioral": 0.0924
+    },
+    "thermal": {
+      "forehead": 0.0777,
+      "nasal_tip": 0.062,
+      "left_cheek": 0.0803,
+      "right_cheek": 0.0961,
+      "periorbital": 0.0832,
+      "perioral": 0.1122
+    }
+  },
+  "wrong_random_split": 0.6093,
+  "from_image_size_alone": {
+    "visible": 0.214,
+    "thermal": 0.586
+  }
+}

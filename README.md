@@ -89,7 +89,29 @@ The person is read from the file name (`core/dataset.py`). Check the printed cou
 
 ## Results
 
-**Not yet available.** Scores with the split by person will be added here after training on the full dataset. `train_all.py` writes them to `outputs/RESULTS.md`.
+Trained and tested on 215 matched pairs: two moments from each of 106 clips, 24 people, six emotions. Every score is on people left out of training.
+
+| Version | Accuracy | 95% range | Macro F1 |
+|---|---|---|---|
+| Visible only | 23.3% | 17% to 29% | 17.5% |
+| Thermal only | 20.9% | 16% to 26% | 18.7% |
+| Fusion, no attention | 26.1% | 20% to 33% | 18.9% |
+| Fusion + attention, 5 regions | 21.9% | 16% to 28% | 21.9% |
+| Fusion + attention, 6 regions | 19.5% | 15% to 24% | 19.6% |
+| Fusion + attention + SVM + Random Forest | 29.3% | 23% to 36% | 26.6% |
+| Always guessing the most common emotion | 21.4% | | |
+
+**On this dataset, none of the versions recognises emotions of new people reliably.** The best one is a little above guessing, and the ranges overlap too much to say that fusion or attention helps.
+
+Why earlier scores looked much better:
+
+- **Same people on both sides.** With frames split at random, the fusion SVM reaches 60.9% instead of 26.1%. The same features tell the 24 people apart with 95% accuracy, so such a test mostly measures who is in the picture.
+- **The image size gives the emotion away.** The width and height of the thermal files alone predict the emotion with 58.6% accuracy. Every face is now brought to the same sharpness first.
+- **Some visible pictures are empty**, mostly those labelled fear. They are left out.
+
+Also tried, without a clear gain: pretrained CNN features (EfficientNet-Lite0), and comparing each person with their own neutral picture. A network trained only on facial expressions called almost all of the visible pictures neutral or fear, so most of these faces show little expression.
+
+The charts are in `docs/results`. `train_all.py` scores all frames, adds EfficientNet-B0 features, and writes `outputs/RESULTS.md`.
 
 An earlier version split the frames at random and reached 85.1% with the SVM and 76.3% with the Random Forest, on 456 test images. Those figures are too high for new people, because frames of the same clip were in both sets. Its charts are in `docs/earlier_random_split`.
 

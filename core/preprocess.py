@@ -26,6 +26,16 @@ def to_uint8_bgr(img: np.ndarray) -> np.ndarray:
     return img[:, :, :3]
 
 
+def same_detail(face: np.ndarray) -> np.ndarray:
+    """
+    Gives every face the same sharpness, then the standard size. In this dataset the
+    size of a thermal image depends on the emotion, so without this step a model can
+    recognise the emotion from how sharp the picture is.
+    """
+    small = cv2.resize(face, (C.DETAIL_SIZE, C.DETAIL_SIZE), interpolation=cv2.INTER_AREA)
+    return cv2.resize(small, (C.ALIGNED_SIZE, C.ALIGNED_SIZE), interpolation=cv2.INTER_LINEAR)
+
+
 class FacePreprocessor:
     """image -> aligned face -> feature vector"""
 
@@ -50,13 +60,13 @@ class FacePreprocessor:
             if box is None:
                 return []
             x1, y1, x2, y2 = box
-            face = cv2.resize(heat[y1:y2, x1:x2], (C.ALIGNED_SIZE, C.ALIGNED_SIZE), interpolation=cv2.INTER_AREA)
+            face = same_detail(heat[y1:y2, x1:x2])
             return [(box, cv2.cvtColor(face, cv2.COLOR_GRAY2BGR))]
         found = []
         for det in self.detector.detect(img):
             crop = self.detector.crop_face(img, det["box"])
             if crop.size:
-                found.append((det["box"], self._align(crop)))
+                found.append((det["box"], same_detail(self._align(crop))))
         return found
 
     def _align(self, crop: np.ndarray) -> np.ndarray:
@@ -76,12 +86,12 @@ class FacePreprocessor:
         img = to_uint8_bgr(img)
         if is_false_colour(img):
             img = cv2.cvtColor(to_heat(img), cv2.COLOR_GRAY2BGR)
-        return cv2.resize(img, (C.ALIGNED_SIZE, C.ALIGNED_SIZE))
+        return same_detail(img)
 
     def face_from_file(self, path: Path) -> Optional[np.ndarray]:
         """Aligned face of an image file. Kept on disk, so later training runs skip this step."""
         info = Path(path).stat()
-        key = f"{Path(path).resolve()}|{info.st_size}|{info.st_mtime_ns}|{C.YOLO_WEIGHTS}|{C.ALIGNED_SIZE}|v2"
+        key = f"{Path(path).resolve()}|{info.st_size}|{info.st_mtime_ns}|{C.YOLO_WEIGHTS}|{C.ALIGNED_SIZE}|{C.DETAIL_SIZE}|v3"
         cached = self.CACHE / f"{hashlib.sha1(key.encode()).hexdigest()}.png"
         if cached.exists():
             face = cv2.imread(str(cached), cv2.IMREAD_COLOR)

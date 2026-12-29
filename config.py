@@ -70,6 +70,7 @@ YOLO_FINETUNE_EPOCHS = 60
 
 # ── Alignment ─────────────────────────────────────────────────────────────────
 ALIGNED_SIZE = 256          # output face size (pixels)
+DETAIL_SIZE  = 80           # every face is first shrunk to this, so image size gives nothing away
 
 # ── ROI output ────────────────────────────────────────────────────────────────
 ROI_SIZE = (64, 64)

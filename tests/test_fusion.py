@@ -22,9 +22,26 @@ def test_emotions_with_too_few_people_are_left_out(tmp_path):
         for emotion, code, people in (("happy", "ha", 6), ("neutral", "ne", 6), ("anger", "a", 1)):
             for p in range(people):
                 (tmp_path / view / f"{view}_IR_{emotion}_rob{'xyzvwq'[p]}{code}1_0001.jpg").touch()
-    pairs, emotions = load_pairs(tmp_path / "VI", tmp_path / "IR")
+    pairs, emotions = load_pairs(tmp_path / "VI", tmp_path / "IR", skip_empty=False)
     assert emotions == ["neutral", "happy"]
     assert len(pairs) == 12 and len({p.person for p in pairs}) == 6
+
+
+def test_empty_pictures_are_found(tmp_path):
+    import cv2
+    from core.pairs import shows_something
+    cv2.imwrite(str(tmp_path / "black.png"), np.zeros((50, 50), np.uint8))
+    cv2.imwrite(str(tmp_path / "face.png"), np.random.default_rng(0).integers(0, 255, (50, 50), np.uint8))
+    assert not shows_something(tmp_path / "black.png") and shows_something(tmp_path / "face.png")
+
+
+def test_sharpness_does_not_depend_on_image_size():
+    import cv2
+    from core.preprocess import same_detail
+    big = cv2.GaussianBlur(np.random.default_rng(0).integers(0, 255, (400, 400), np.uint8), (0, 0), 6)
+    small = cv2.resize(big, (200, 200), interpolation=cv2.INTER_AREA)
+    edges = [cv2.Laplacian(same_detail(i), cv2.CV_64F).std() for i in (big, small)]
+    assert edges[0] == pytest.approx(edges[1], rel=0.05)
 
 
 def _pairs(people=10, frames=4, classes=3):
@@ -49,6 +66,17 @@ def test_fusion_learns_a_signal_that_is_split_over_both_cameras(monkeypatch):
     noise = rng.normal(size=X.shape).astype(np.float32)
     scores = fusion.compare(noise, pairs, ["neutral", "happy", "sad"])["scores"]
     assert scores["Fusion + attention, 6 regions"]["accuracy"] < 0.5
+
+
+def test_cnn_features_have_the_right_shape(tmp_path, monkeypatch):
+    import cv2
+    from core.preprocess import FacePreprocessor
+    from models import fusion
+    monkeypatch.setattr(FacePreprocessor, "CACHE", tmp_path / "cache")
+    picture = str(tmp_path / "a.png")
+    cv2.imwrite(picture, np.random.default_rng(0).integers(0, 255, (120, 120, 3), np.uint8))
+    pairs = [Pair(Path(picture), Path(picture), 0, "p", "c")]
+    assert fusion.cnn_describe_pairs(pairs, weights=None).shape == (1, 2, len(C.ROI_ORDER) + 1, 1280)
 
 
 def test_saved_model_gives_the_same_answer(tmp_path, monkeypatch):

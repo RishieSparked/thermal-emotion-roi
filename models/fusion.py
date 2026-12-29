@@ -65,6 +65,35 @@ def describe_pairs(pairs) -> np.ndarray:
     return np.stack(out)
 
 
+def cnn_describe_pairs(pairs, weights: str = "DEFAULT") -> Optional[np.ndarray]:
+    """
+    (pairs, views, regions + whole face, 1280) from EfficientNet-B0 trained on ImageNet.
+    None if its weights cannot be downloaded. The network itself is not trained further:
+    there are far too few people here for that.
+    """
+    import cv2
+    import torchvision
+    from core.preprocess import FacePreprocessor
+    try:
+        net = torchvision.models.efficientnet_b0(weights=weights).eval()
+    except Exception as error:
+        print(f"  CNN features skipped, the weights could not be loaded: {error}")
+        return None
+    mean, std = np.array([0.485, 0.456, 0.406]), np.array([0.229, 0.224, 0.225])
+    prep, out = FacePreprocessor(), []
+    for p in pairs:
+        views = []
+        for path in (p.visible, p.thermal):
+            face = prep.face_from_file(path)
+            regions = prep.roi_extractor.extract(face)
+            stack = np.stack([cv2.resize(i, (112, 112))[:, :, ::-1] for i in [regions[r] for r in C.ROI_ORDER] + [face]])
+            x = torch.from_numpy(((stack / 255 - mean) / std).astype(np.float32)).permute(0, 3, 1, 2)
+            with torch.no_grad():
+                views.append(net.avgpool(net.features(x)).flatten(1).numpy())
+        out.append(np.stack(views))
+    return np.stack(out)
+
+
 class Shrink:
     """Standardise, keep the strongest patterns, and leave their relative strength as it is."""
 
@@ -181,7 +210,7 @@ def score(y, proba, who, clips) -> Dict:
             "clip_accuracy": round(float((votes == truth).mean()), 4)}
 
 
-def compare(X: np.ndarray, pairs, emotions: Sequence[str], k: int = 5) -> Dict:
+def compare(X: np.ndarray, pairs, emotions: Sequence[str], k: int = 5, deep: Optional[np.ndarray] = None) -> Dict:
     """Tests every version on the same left-out people."""
     y = np.array([p.label for p in pairs])
     who = np.array([p.person for p in pairs])
@@ -191,6 +220,8 @@ def compare(X: np.ndarray, pairs, emotions: Sequence[str], k: int = 5) -> Dict:
     proba = {name: np.zeros((n, classes)) for name in (
         "Visible only", "Thermal only", "Fusion, no attention",
         "Fusion + attention, 5 regions", "Fusion + attention, 6 regions", "Fusion + attention + SVM + RF")}
+    if deep is not None:
+        proba["Fusion + attention + CNN features"] = np.zeros((n, classes))
     weights = np.zeros((n, 2 * N_REGIONS))
 
     for fold, (train, test) in enumerate(folds_by_person(pairs, k), 1):
@@ -215,6 +246,10 @@ def compare(X: np.ndarray, pairs, emotions: Sequence[str], k: int = 5) -> Dict:
         rf = forest().fit(flat(a), y[train]).predict_proba(flat(b))
         sv = svm(True).fit(flat(a), y[train]).predict_proba(flat(b))
         proba["Fusion + attention + SVM + RF"][test] = (p + rf + sv) / 3
+        if deep is not None:
+            more = Tokens().fit(deep[train])
+            c, d = (np.concatenate([join(h), join(more(deep[i]))], 1) for h, i in ((a, train), (b, test)))
+            proba["Fusion + attention + CNN features"][test] = AttentionClassifier(classes).fit(c, y[train]).predict_proba(d)
         print(f"  round {fold}: trained on {len(set(who[train]))} people, tested on {len(set(who[test]))}", flush=True)
 
     best_guess = np.bincount(y).max() / n
@@ -227,6 +262,38 @@ def compare(X: np.ndarray, pairs, emotions: Sequence[str], k: int = 5) -> Dict:
         "attention": {v: {r: round(float(w), 4) for r, w in zip(C.ROI_ORDER, row)}
                       for v, row in zip(VIEWS, weights.mean(0).reshape(2, -1))},
     }
+
+
+def size_giveaway(pairs, k: int = 5) -> Dict[str, float]:
+    """
+    How well the emotion can be guessed from the width and height of the image files
+    alone. Far above the most common emotion means the dataset gives answers away.
+    """
+    import cv2
+    from sklearn.tree import DecisionTreeClassifier
+    y = np.array([p.label for p in pairs])
+    out = {}
+    for i, view in enumerate(VIEWS):
+        size = np.array([cv2.imread(str(p[i])).shape[:2] for p in pairs])
+        right = np.zeros(len(y), bool)
+        for train, test in folds_by_person(pairs, k):
+            right[test] = DecisionTreeClassifier(random_state=0).fit(size[train], y[train]).predict(size[test]) == y[test]
+        out[view] = round(float(right.mean()), 4)
+    return out
+
+
+def random_split_score(X, pairs, k: int = 5) -> float:
+    """
+    The same fusion SVM with frames divided at random. Frames of one clip then land on
+    both sides, so the score is too high. It is kept only to show how much.
+    """
+    from sklearn.model_selection import StratifiedKFold
+    y = np.array([p.label for p in pairs])
+    right = np.zeros(len(y), bool)
+    for train, test in StratifiedKFold(k, shuffle=True, random_state=42).split(X, y):
+        tokens = Tokens().fit(X[train])
+        right[test] = svm().fit(flat(tokens(X[train])), y[train]).predict(flat(tokens(X[test]))) == y[test]
+    return round(float(right.mean()), 4)
 
 
 def draw(results: Dict) -> None:
@@ -298,13 +365,18 @@ def train(visible, thermal, folds: int = 5) -> Dict:
     pairs, emotions = load_pairs(visible, thermal)
     X = describe_pairs(pairs)
     print(f"\n--- Fusion: {folds} rounds, each tested on people left out of training ---")
-    results = compare(X, pairs, emotions, folds)
+    results = compare(X, pairs, emotions, folds, cnn_describe_pairs(pairs))
+    results["wrong_random_split"] = random_split_score(X, pairs, folds)
+    results["from_image_size_alone"] = size_giveaway(pairs, folds)
     (C.OUTPUT_DIR / "fusion_scores.json").write_text(json.dumps(results, indent=2), encoding="utf-8")
     draw(results)
     for name, s in results["scores"].items():
         low, high = s["range_95"]
         print(f"  {name:<42} {s['accuracy']:.1%}  (95% range {low:.0%} to {high:.0%})  macro F1 {s['macro_f1']:.1%}")
     print(f"  {'Always guessing the most common emotion':<42} {results['always_guessing_the_most_common']:.1%}")
+    for view, value in results["from_image_size_alone"].items():
+        print(f"  {'Guessing from the ' + view + ' image size alone':<42} {value:.1%}")
+    print(f"  {'Same fusion SVM, frames split at random':<42} {results['wrong_random_split']:.1%}   (too high: same people in both sets)")
     # Under its module name, so the app can open the saved file
     import models.fusion as app
     app.FusionModel().fit(X, np.array([p.label for p in pairs]), emotions).save()

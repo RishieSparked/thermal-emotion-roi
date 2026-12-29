@@ -63,6 +63,11 @@ def fusion_lines() -> list:
         low, high = s["range_95"]
         lines.append(f"| {name} | {s['accuracy']:.1%} | {low:.0%} to {high:.0%} | {s['macro_f1']:.1%} | {s['clip_accuracy']:.1%} |")
     lines += [f"| Always guessing the most common emotion | {r['always_guessing_the_most_common']:.1%} | | | |", "",
+              "Guessing from the size of the image files alone gets "
+              + " and ".join(f"{v:.1%} ({k})" for k, v in r["from_image_size_alone"].items())
+              + f". With frames split at random, 'Fusion, no attention' would seem to reach {r['wrong_random_split']:.1%}, "
+              "because it has already seen those people. Every face is brought to the same sharpness before scoring, "
+              "so that the models cannot use the image size.", "",
               "The range shows how much the score could move with other people. Where two ranges overlap a lot, "
               "neither version is shown to be better."]
     return lines
@@ -77,7 +82,8 @@ def latex_results() -> None:
     text = "\n".join(rows).replace("%", "\\%")
     facts = "".join(f"\\newcommand{{\\{k}}}{{{v}}}\n" for k, v in (
         ("numpairs", r["images"]), ("numclips", r["clips"]), ("numpeople", r["people"]),
-        ("emotionlist", ", ".join(r["emotions"])), ("resultrows", "\n" + text)))
+        ("emotionlist", ", ".join(r["emotions"])), ("sizethermal", f"{r['from_image_size_alone']['thermal']:.1%}".replace("%", "\\%")),
+        ("randomsplit", f"{r['wrong_random_split']:.1%}".replace("%", "\\%")), ("resultrows", "\n" + text)))
     (C.OUTPUT_DIR / "results.tex").write_text(facts, encoding="utf-8")
 
 
