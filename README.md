@@ -4,6 +4,7 @@
 
 An end-to-end system that finds a face, measures six regions of it, recognises the emotion and scores fatigue. It works on thermal pictures, ordinary pictures, or both together. Started during a research internship at the Department of Electrical Engineering, NIT Rourkela (May to July 2026), supervised by Prof. Anwesha Sengupta.
 
+- **75.7% accuracy** at telling positive, negative and neutral expressions apart, on people the model has never seen (always giving the most common answer: 60.2%). It compares each clip with other clips of the same person. Telling all seven emotions apart is harder: see [Results](#results)
 - **12-stage pipeline** with YOLOv8, MediaPipe Face Mesh, thermal region extraction, LBP and HOG features, SVM and Random Forest
 - **Privacy mode** that saves numbers only, never a picture of a face
 - **Thermal input**, which needs no light and no ordinary photo
@@ -129,9 +130,23 @@ The person is read from the file name (`core/dataset.py`). For a dataset with ot
 
 ## Results
 
-### Best model
+### Positive, negative or neutral
 
-The emotion network, tested on **all seven emotions**: 121 clips, 2,417 matched frames, 24 people. Every score is on people left out of training, averaged over ten ways of grouping them.
+The emotion network, trained on three broad feelings. Happy is positive; sad, angry, fear and disgust are negative. Surprise is left out, because it can be good or bad. 108 clips, visible and thermal together, people left out of training, average over ten groupings.
+
+| Version | Whole clips | 95% range | Balanced |
+|---|---|---|---|
+| No comparison | 63.9% | 53% to 73% | 57.4% |
+| **Person's average** | **75.7%** | 69% to 82% | 63.9% |
+| Always answering "negative" | 60.2% | | 33.3% |
+
+"Person's average" compares each clip with the average of all of that person's clips. It uses no labels, but the system must first see several clips of the person showing different emotions. For a stranger, use the "no comparison" scores.
+
+Most clips are negative, so always answering "negative" already scores 60.2%. "Balanced" counts each of the three equally.
+
+### All seven emotions
+
+The same network, tested on **all seven emotions**: 121 clips, 2,417 matched frames, 24 people. Every score is on people left out of training, averaged over ten ways of grouping them.
 
 | Version | Whole clips | 95% range | Macro F1 | Single frames |
 |---|---|---|---|---|
@@ -145,21 +160,7 @@ The emotion network, tested on **all seven emotions**: 121 clips, 2,417 matched 
 
 **It gets about half of the clips right, out of seven emotions, for people it has never seen.** That is about two and a half times as good as guessing, and not yet good enough for real use. Happy is recognised best and surprise worst. Without angry, on the other six emotions, the average is 52.3%.
 
-"Person's average" compares each clip with the average of all of that person's clips. It uses no labels, but the system must first see several clips of the person showing different emotions. For a stranger, use the "no comparison" scores.
-
 The score does not come from quirks of the visible photos. Image size, brightness, colour and the edge of the picture score between 11% and 25%, and shuffling the emotions within each person gives 14.8%. Thermal adds nothing clear to the visible picture here.
-
-### Positive, negative or neutral
-
-An easier task for the same model: happy is positive; sad, angry, fear and disgust are negative. Surprise is left out, because it can be good or bad. 108 clips, visible and thermal together, people left out of training, average over ten groupings.
-
-| Version | Whole clips | 95% range | Balanced |
-|---|---|---|---|
-| No comparison | 63.9% | 53% to 73% | 57.4% |
-| **Person's average** | **75.7%** | 69% to 82% | 63.9% |
-| Always answering "negative" | 60.2% | | 33.3% |
-
-Most clips are negative, so always answering "negative" already scores 60.2%. "Balanced" counts each of the three equally.
 
 ### When the model is sure
 
